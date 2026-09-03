@@ -32,7 +32,6 @@
 #include "common_event.h"
 #include "common_event_manager.h"
 #include "telephony_permission.h"
-
 #ifdef SUPPORT_DSOFTBUS
 #include "interoperable_communication_manager.h"
 #endif
