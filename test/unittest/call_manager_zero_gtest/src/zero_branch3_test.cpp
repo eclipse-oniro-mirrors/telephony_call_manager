@@ -732,6 +732,27 @@ HWTEST_F(ZeroBranch4Test, Telephony_CallRecordsManager_RetainOriginNumber, TestS
 }
 
 /**
+ * @tc.number   Telephony_CallControlManager_002
+ * @tc.name     test emcrescue branch
+ * @tc.desc     Function test
+ */
+HWTEST_F(ZeroBranch4Test, Telephony_CallRecordsManager_002, TestSize.Level0)
+{
+    CallRecordsManager callRecordsManager;
+    callRecordsManager.Init();
+    std::string tempStatus = std::to_string(1);
+    SetParameter(TEL_EMC_RESCUE_MODE_STATUS, tempStatus.c_str());
+    DialParaInfo dialParaInfo;
+    sptr<CallBase> callObjectPtr = new CSCall(dialParaInfo);
+    ASSERT_TRUE(callObjectPtr != nullptr);
+    TelCallState priorState = TelCallState::CALL_STATUS_HOLDING;
+    TelCallState nextState = TelCallState::CALL_STATUS_HOLDING;
+    callRecordsManager.CallStateUpdated(callObjectPtr, priorState, nextState);
+    tempStatus = std::to_string(0);
+    SetParameter(TEL_EMC_RESCUE_MODE_STATUS, tempStatus.c_str());
+}
+
+/**
  * @tc.number   Telephony_CallControlManager_001
  * @tc.name     test error branch
  * @tc.desc     Function test
@@ -1062,6 +1083,8 @@ HWTEST_F(ZeroBranch4Test, Telephony_CallControlManager_007, Function | MediumTes
     EXPECT_NE(callControlManager->GetCallState(), static_cast<int32_t>(CallStateToApp::CALL_STATE_UNKNOWN));
     DialParaInfo info;
     sptr<CallBase> call = new CSCall(info);
+    std::string tempStatus = std::to_string(1);
+    SetParameter(TEL_EMC_RESCUE_MODE_STATUS, tempStatus.c_str());
     CallObjectManager::AddOneCallObject(call);
     callControlManager->VoIPCallState_ = CallStateToApp::CALL_STATE_UNKNOWN;
     EXPECT_NE(callControlManager->GetCallState(), static_cast<int32_t>(CallStateToApp::CALL_STATE_UNKNOWN));
@@ -1095,6 +1118,8 @@ HWTEST_F(ZeroBranch4Test, Telephony_CallControlManager_007, Function | MediumTes
     EXPECT_EQ(callControlManager->AnswerCall(0, static_cast<int32_t>(VideoStateType::TYPE_VOICE)), TELEPHONY_SUCCESS);
     call->SetTelCallState(TelCallState::CALL_STATUS_ACTIVE);
     EXPECT_NE(callControlManager->SetMuted(false), CALL_ERR_AUDIO_SETTING_MUTE_FAILED);
+    tempStatus = std::to_string(0);
+    SetParameter(TEL_EMC_RESCUE_MODE_STATUS, tempStatus.c_str());
 }
 
 /**

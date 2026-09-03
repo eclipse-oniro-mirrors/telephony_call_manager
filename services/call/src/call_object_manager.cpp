@@ -39,6 +39,7 @@ bool CallObjectManager::isFirstDialCallAdded_ = false;
 bool CallObjectManager::needWaitHold_ = false;
 CellularCallInfo CallObjectManager::dialCallInfo_;
 constexpr int32_t CRS_TYPE = 2;
+const std::string IN_CELLULAR_MODE = "0";
 constexpr uint64_t DISCONNECT_DELAY_TIME = 2000000;
 static constexpr const char *VIDEO_RING_PATH_FIX_TAIL = ".mp4";
 constexpr int32_t VIDEO_RING_PATH_FIX_TAIL_LENGTH = 4;
@@ -68,10 +69,13 @@ int32_t CallObjectManager::AddOneCallObject(sptr<CallBase> &call)
     int32_t state;
     bool isVoIPCallExists = false;
     DelayedSingleton<CallControlManager>::GetInstance()->GetVoIPCallState(state);
+    std::string emcRescueMode =
+        OHOS::system::GetParameter(TEL_EMC_RESCUE_MODE_STATUS, IN_CELLULAR_MODE);
     if (state == (int32_t)CallStateToApp::CALL_STATE_RINGING) {
         isVoIPCallExists = true;
     }
-    if (callObjectPtrList_.size() == NO_CALL_EXIST && (!isVoIPCallExists || info.isEcc)) {
+    if (callObjectPtrList_.size() == NO_CALL_EXIST && (!isVoIPCallExists || info.isEcc) &&
+        emcRescueMode == IN_CELLULAR_MODE) {
         DelayedSingleton<CallConnectAbility>::GetInstance()->ConnectAbility();
     }
     callObjectPtrList_.emplace_back(call);
