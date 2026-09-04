@@ -92,6 +92,8 @@ const int16_t CAMERA_ROTATION_180 = 180;
 const int16_t CAMERA_ROTATION_270 = 270;
 const int32_t VALID_CALLID = 1;
 const int32_t ERROR_CALLID = -1;
+const int32_t CELLULAR_MODE = 0;
+const int32_t EMC_RESCUE_MODE = 1;
 } // namespace
 
 class DemoHandler : public AppExecFwk::EventHandler {
@@ -1099,6 +1101,25 @@ HWTEST_F(ZeroBranch2Test, Telephony_CallPolicy_006, Function | MediumTest | Leve
     ASSERT_EQ(callPolicy.SetEdmPolicy(false, dialingList, false, incomingList), TELEPHONY_ERR_SUCCESS);
     ASSERT_EQ(callPolicy.IsDialingEnable(number), false);
     ASSERT_EQ(callPolicy.IsIncomingEnable(number), false);
+}
+
+/**
+ * @tc.number   Telephony_CallPolicy_007
+ * @tc.name     test error branch
+ * @tc.desc     Function test
+ */
+HWTEST_F(ZeroBranch2Test, Telephony_CallPolicy_007, Function | MediumTest | Level1)
+{
+    CallPolicy callPolicy;
+    bool isEcc = false;
+    int32_t slotId = 0;
+    
+    std::string emcRescueMode = std::to_string(EMC_RESCUE_MODE);
+    SetParameter(TEL_EMC_RESCUE_MODE_STATUS, emcRescueMode.c_str());
+    int32_t res = callPolicy.HasNormalCall(isEcc, slotId, CallType::TYPE_IMS);
+    ASSERT_NE(res, TELEPHONY_SUCCESS);
+    std::string cellularMode = std::to_string(CELLULAR_MODE);
+    SetParameter(TEL_EMC_RESCUE_MODE_STATUS, cellularMode.c_str()); 
 }
 
 /**

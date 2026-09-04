@@ -86,6 +86,7 @@ const int32_t SIM1_SLOTID = 0;
 const int32_t INVALID_MODE = 0;
 const int32_t STEP_1 = 1;
 constexpr const char *TEST_STR = "123";
+constexpr const char *IN_EMC_RESCUE_MODE = "1";
 } // namespace
 
 class DemoHandler : public AppExecFwk::EventHandler {
@@ -810,6 +811,8 @@ HWTEST_F(ZeroBranch3Test, Telephony_CallManagerHisysevent_001, TestSize.Level0)
     callManagerHisysevent->WriteCallStateBehaviorEvent(0, 0, 0);
     callManagerHisysevent->WriteIncomingCallBehaviorEvent(0, 1, 0);
     callManagerHisysevent->WriteIncomingCallBehaviorEvent(0, 1, 1);
+    callManagerHisysevent->WriteIncomingCallBehaviorEvent(0, 0, 0);
+    OHOS::system::SetParameter(TEL_EMC_RESCUE_MODE_STATUS, IN_EMC_RESCUE_MODE);
     callManagerHisysevent->WriteIncomingCallBehaviorEvent(0, 0, 0);
     callManagerHisysevent->WriteIncomingCallBehaviorEvent(0, -1, -1);
     callManagerHisysevent->WriteIncomingCallFaultEvent(0, 0, 0, static_cast<int32_t>(TELEPHONY_ERR_MEMCPY_FAIL), desc);

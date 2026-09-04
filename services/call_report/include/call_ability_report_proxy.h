@@ -65,7 +65,7 @@ public:
 private:
     int32_t ReportCallEvent(const CallEventInfo &info);
     void UpdateBtCallSlotId(CallAttributeInfo &newInfo);
-    void PublicEmcRescueCallStateCommonEvent(int32_t callId, int32_t state);
+    void PublicEmcRescueCallStateCommonEvent(CallAttributeInfo &info);
 
 private:
     std::list<sptr<ICallAbilityCallback>> callbackPtrList_;

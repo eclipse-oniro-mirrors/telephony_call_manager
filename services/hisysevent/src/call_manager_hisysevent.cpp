@@ -40,6 +40,7 @@ static constexpr const char *CALL_HANGUP_FAILED_EVENT = "CALL_HANGUP_FAILED";
 static constexpr const char *INCOMING_CALL_EVENT = "INCOMING_CALL";
 static constexpr const char *CALL_STATE_CHANGED_EVENT = "CALL_STATE";
 static constexpr const char *CALL_INCOMING_NUM_IDENTITY_EVENT = "CALL_INCOMING_NUM_IDENTITY";
+static constexpr const char *EMC_RESCUE_STATE_INFO_EVENT = "EMC_RESCUE_STATE_INFO";
 
 // KEY
 static constexpr const char *MODULE_NAME_KEY = "MODULE";
@@ -54,9 +55,11 @@ static constexpr const char *ERROR_MSG_KEY = "ERROR_MSG";
 static constexpr const char *MARK_TYPE_KEY = "MARK_TYPE";
 static constexpr const char *IS_BLOCK = "IS_BLOCK";
 static constexpr const char *BLOCK_REASON = "BLOCK_REASON";
+static constexpr const char *DATASTATE_KEY = "DATASTATE";
 
 // VALUE
 static constexpr const char *CALL_MANAGER_MODULE = "CALL_MANAGER";
+static constexpr const char *IN_CELLULAR_MODE = "0";
 static const int32_t CS_CALL_TYPE = 0;
 static const int32_t IMS_CALL_TYPE = 1;
 static const int32_t SATELLITE_CALL_TYPE = 5;
@@ -82,6 +85,11 @@ void CallManagerHisysevent::WriteIncomingCallBehaviorEvent(const int32_t slotId,
         type = static_cast<int32_t>(IncomingCallType::IMS_VIDEO_INCOMING);
     } else if ((callType == CS_CALL_TYPE || callType == SATELLITE_CALL_TYPE) && callMode == VOICE_TYPE) {
         type = static_cast<int32_t>(IncomingCallType::CS_VOICE_INCOMING);
+        std::string emcRescueMode =
+            OHOS::system::GetParameter(TEL_EMC_RESCUE_MODE_STATUS, IN_CELLULAR_MODE);
+        if (emcRescueMode != IN_CELLULAR_MODE) {
+            type = static_cast<int32_t>(IncomingCallType::EMC_RESCUE_INCOMING);
+        }
     } else {
         TELEPHONY_LOGE("WriteIncomingCallBehaviorEvent call incomming arges is out of range!");
         return;
@@ -96,6 +104,11 @@ void CallManagerHisysevent::WriteIncomingNumIdentityBehaviorEvent(const int32_t 
         "blockReason: %{public}d", markType, isBlock, blockReason);
     HiWriteBehaviorEventPhoneUE(CALL_INCOMING_NUM_IDENTITY_EVENT, PNAMEID_KEY, "callmanager", PVERSIONID_KEY, "",
         MARK_TYPE_KEY, markType, IS_BLOCK, isBlock, BLOCK_REASON, blockReason);
+}
+
+void CallManagerHisysevent::WriteEmcRescueStateBehaviorEvent(EmcRescueStateCode state, int32_t data)
+{
+    HiWriteBehaviorEvent(EMC_RESCUE_STATE_INFO_EVENT, STATE_KEY, static_cast<int32_t>(state), DATASTATE, data);
 }
 
 void CallManagerHisysevent::WriteIncomingCallFaultEvent(const int32_t slotId, const int32_t callType,

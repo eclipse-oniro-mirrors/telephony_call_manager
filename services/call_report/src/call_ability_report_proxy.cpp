@@ -32,6 +32,7 @@
 #include "common_event.h"
 #include "common_event_manager.h"
 #include "telephony_permission.h"
+#include "call_manager_hisysevent.h"
 #ifdef SUPPORT_DSOFTBUS
 #include "interoperable_communication_manager.h"
 #endif
@@ -39,6 +40,7 @@
 namespace OHOS {
 namespace Telephony {
 constexpr const char *NEW_EMC_RESCUE_CALL_EVENT = "usual.event.EMC_RESCUE_RECEIVE_CALL";
+constexpr const char *IN_CELLULAR_MODE = "0";
 const std::string IN_CELLULAR_MODE = "0";
 
 CallAbilityReportProxy::CallAbilityReportProxy()
@@ -144,19 +146,23 @@ void CallAbilityReportProxy::CallStateUpdated(
     std::string emcRescueMode =
         OHOS::system::GetParameter(TEL_EMC_RESCUE_MODE_STATUS, IN_CELLULAR_MODE);
     if (emcRescueMode != IN_CELLULAR_MODE) {
-        PublicEmcRescueCallStateCommonEvent(info.callId, static_cast<int>(info.callState));
+        PublicEmcRescueCallStateCommonEvent(info);
+        return;
     }
     ReportCallStateInfo(info);
 }
 
-void CallAbilityReportProxy::PublicEmcRescueCallStateCommonEvent(int32_t callId, int32_t state)
+void CallAbilityReportProxy::PublicEmcRescueCallStateCommonEvent(CallAttributeInfo &info)
 {
     AAFwk::Want want;
     want.SetAction(NEW_EMC_RESCUE_CALL_EVENT);
-    std::string callIdStr = std::to_string(callId);
+    int state = static_cast<int>(info.callState);
+    std::string callIdStr = std::to_string(info.callId);
     std::string stateStr = std::to_string(state);
+    std::string remoteId(info.accountNumber);
     want.SetParam("callId", callIdStr);
     want.SetParam("state", stateStr);
+    want.SetParam("remoteId", remoteId);
     EventFwk::CommonEventData data;
     data.SetWant(want);
     EventFwk::CommonEventPublishInfo publishInfo;
@@ -164,6 +170,10 @@ void CallAbilityReportProxy::PublicEmcRescueCallStateCommonEvent(int32_t callId,
     permissions.emplace_back(Permission::GET_TELEPHONY_STATE);
     publishInfo.SetSubscriberPermissions(permissions);
     bool result = EventFwk::CommonEventManager::PublishCommonEvent(data, publishInfo, nullptr);
+    if (state == static_cast<int32_t>(TelCallState::CALL_STATUS_ANSWERED)) {
+        CallManagerHisysevent::WriteEmcRescueStateBehaviorEvent(
+            EmcRescueStateCode::EMC_RESCUE_CALL_ANSWERED, info.callId);
+    }
     TELEPHONY_LOGI("PublicEmcRescueCallStateCommonEvent result: %{public}d, state: %{public}d.", result, state);
 }
 
@@ -201,6 +211,11 @@ void CallAbilityReportProxy::CallDestroyed(const DisconnectedDetails &details)
 
 int32_t CallAbilityReportProxy::ReportCallStateInfo(const CallAttributeInfo &info)
 {
+    std::string emcRescueMode = OHOS::system::GetParameter(TEL_EMC_RESCUE_MODE_STATUS, IN_CELLULAR_MODE);
+    if (emcRescueMode != IN_CELLULAR_MODE) {
+        TELEPHONY_LOGI("In emergency rescue mode not need to report");
+        return TELEPHONY_ERR_SUCCESS;
+    }
     int32_t ret = TELEPHONY_ERR_FAIL;
     std::string bundleInfo = "";
     CallAttributeInfo newInfo = info;
@@ -218,12 +233,8 @@ int32_t CallAbilityReportProxy::ReportCallStateInfo(const CallAttributeInfo &inf
             }
         }
     }
-    std::string emcRescueMode =
-        OHOS::system::GetParameter(TEL_EMC_RESCUE_MODE_STATUS, IN_CELLULAR_MODE);
-    if (emcRescueMode != IN_CELLULAR_MODE) {
-        DelayedSingleton<BluetoothCallManager>::GetInstance()->SendCallDetailsChange(static_cast<int32_t>(info.callId),
-            static_cast<int32_t>(info.callState));
-    }
+    DelayedSingleton<BluetoothCallManager>::GetInstance()->SendCallDetailsChange(static_cast<int32_t>(info.callId),
+        static_cast<int32_t>(info.callState));
     TELEPHONY_LOGI("report call state info success, callId[%{public}d] state[%{public}d] conferenceState[%{public}d] "
                    "videoState[%{public}d] rttState[%{public}d]",
         info.callId, info.callState, info.conferenceState, info.videoState, info.rttState);
