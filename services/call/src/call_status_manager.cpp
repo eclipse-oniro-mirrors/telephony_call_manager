@@ -2153,6 +2153,9 @@ void CallStatusManager::PackParaInfo(
     paraInfo.extraParams.SetParam("name", AAFwk::String::Box(namePresentation == 0 ? info.name : ""));
     paraInfo.phoneOrWatch = info.phoneOrWatch;
     paraInfo.newCallUseBox = info.newCallUseBox;
+    if (info.callType == CallType::TYPE_VOIP && dir == CallDirection::CALL_DIRECTION_IN) {
+        paraInfo.voipCallInfo = info.voipCallInfo;
+    }
 }
 
 bool CallStatusManager::IsFocusModeOpen()
