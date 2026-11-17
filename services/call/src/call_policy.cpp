@@ -196,6 +196,13 @@ int32_t CallPolicy::HasNormalCall(bool isEcc, int32_t slotId, CallType callType)
         DelayedSingleton<CallDialog>::GetInstance()->DialogConnectExtension("CALL_FAILED_IN_AIRPLANE_MODE");
         return TELEPHONY_ERR_AIRPLANE_MODE_ON;
     }
+
+    if (!DelayedRefSingleton<CoreServiceClient>::GetInstance().IsSimActive(slotId)) {
+        TELEPHONY_LOGE("Call failed due to sim inactive");
+        DelayedSingleton<CallDialog>::GetInstance()->DialogConnectExtension("CALL_FAILED_NO_SERVICE");
+        return TELEPHONY_ERR_NETWORK_NOT_IN_SERVICE;
+    }
+
     sptr<NetworkState> networkState = nullptr;
     RegServiceState regStatus = RegServiceState::REG_STATE_UNKNOWN;
     DelayedRefSingleton<CoreServiceClient>::GetInstance().GetNetworkState(slotId, networkState);
