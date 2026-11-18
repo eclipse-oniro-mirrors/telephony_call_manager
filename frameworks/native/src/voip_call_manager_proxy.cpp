@@ -114,8 +114,8 @@ int32_t VoipCallManagerProxy::ReportCallStateChange(
     return replyParcel.ReadInt32();
 }
 
- int32_t VoipCallManagerProxy::ReportCallAttributeChange(
- 	     AppExecFwk::PacMap &extras, std::vector<uint8_t> &userProfile, ErrorReason &reason)
+int32_t VoipCallManagerProxy::ReportCallAttributeChange(
+    AppExecFwk::PacMap &extras, std::vector<uint8_t> &userProfile, ErrorReason &reason)
 {
     MessageParcel dataParcel;
     if (!dataParcel.WriteInterfaceToken(VoipCallManagerProxy::GetDescriptor())) {

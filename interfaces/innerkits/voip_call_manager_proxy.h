@@ -63,15 +63,15 @@ public:
      */
     int32_t ReportCallStateChange(std::string callId, const VoipCallState &state, const VoipCallType &type,
         int32_t &errorCode) override;
-     /**
- 	  * @brief third-party applications report call attribute change.
- 	  *
- 	  * @param extras[in], The voip call attribute.
- 	  * @param userProfile[in], The user profile.
- 	  * @return Returns 0 on success, others on failure.
- 	  */
- 	int32_t ReportCallAttributeChange(
- 	         AppExecFwk::PacMap &extras, std::vector<uint8_t> &userProfile, ErrorReason &reason) override;
+    /**
+     * @brief third-party applications report call attribute change.
+     *
+     * @param extras[in], The voip call attribute.
+     * @param userProfile[in], The user profile.
+     * @return Returns 0 on success, others on failure.
+     */
+    int32_t ReportCallAttributeChange(
+        AppExecFwk::PacMap &extras, std::vector<uint8_t> &userProfile, ErrorReason &reason) override;
     /**
      * @brief third-party applications report a outgoing call.
      *
