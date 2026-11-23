@@ -19,6 +19,7 @@
 #include "call_manager_config.h"
 #include "call_ability_report_proxy.h"
 #include "call_manager_errors.h"
+#include "call_state_report_proxy.h"
 #include "call_manager_hisysevent.h"
 #include "call_dialog.h"
 #include "cpp/task_ext.h"
@@ -247,15 +248,15 @@ int32_t CallStatusCallback::SendUssdResult(const int32_t result)
 int32_t CallStatusCallback::SendMmiCodeResult(const MmiCodeInfo &info)
 {
     auto callAbilityReportProxy = DelayedSingleton<CallAbilityReportProxy>::GetInstance();
-    if (callAbilityReportProxy != nullptr) {
-        if (!callAbilityReportProxy->IsMmiCodeCallbackRegistered()) {
-            auto callDialog = DelayedSingleton<CallDialog>::GetInstance();
-            if (callDialog != nullptr) {
-                callDialog->DialogProcessMMICodeExtension();
-            }
-            callAbilityReportProxy->CacheMmiCodeInfo(info);
-            return TELEPHONY_SUCCESS;
-        }
+    if (callAbilityReportProxy == nullptr) {
+        TELEPHONY_LOGE("callAbilityReportProxy is nullptr");
+        return TELEPHONY_ERR_LOCAL_PTR_NULL;
+    }
+    auto callDialog = DelayedSingleton<CallDialog>::GetInstance();
+    if (callDialog != nullptr && !callDialog->IsAbilityConnectDoneForMmi()) {
+        callDialog->DialogProcessMMICodeExtension();
+        callAbilityReportProxy->CacheMmiCodeInfo(info);
+        return TELEPHONY_SUCCESS;
     }
     ffrt::submit_h([info] {
         TELEPHONY_LOGI("SendMmiCodeResult result = %{public}d, message = %{public}s", info.result, info.message);
@@ -357,6 +358,12 @@ int32_t CallStatusCallback::UpdateSetTransferResult(const int32_t result)
     AppExecFwk::PacMap resultInfo;
     resultInfo.PutIntValue("result", result);
     return DelayedSingleton<CallAbilityReportProxy>::GetInstance()->ReportAsyncResults(reportId, resultInfo);
+}
+
+int32_t CallStatusCallback::UpdateCallTransferStatus(int32_t slotId, bool enabled)
+{
+    TELEPHONY_LOGI("UpdateCallTransferStatus slotId=%{public}d, enabled=%{public}d", slotId, enabled);
+    return DelayedSingleton<CallStateReportProxy>::GetInstance()->ReportCallTransferStatusToRegistry(slotId, enabled);
 }
 
 int32_t CallStatusCallback::UpdateGetCallClipResult(const ClipResponse &clipResponse)

@@ -64,7 +64,7 @@ void CallManagerProxy::Init(int32_t systemAbilityId)
         TELEPHONY_LOGW("you have already initialized");
         return;
     }
-    std::unique_lock<std::mutex> lock(mutex_);
+    std::unique_lock<ffrt::mutex> lock(mutex_);
     systemAbilityId_ = systemAbilityId;
 #ifdef CALL_MANAGER_AUTO_START_OPTIMIZE
     if (!IsServiceStart()) {
@@ -378,6 +378,25 @@ int32_t CallManagerProxy::MakeCall(std::string number)
     int32_t errCode = callManagerServicePtr_->MakeCall(number);
     if (errCode != TELEPHONY_SUCCESS) {
         TELEPHONY_LOGE("MakeCall failed, errcode:%{public}d", errCode);
+        return errCode;
+    }
+    return TELEPHONY_SUCCESS;
+}
+
+int32_t CallManagerProxy::MakeDirectCall(std::string number)
+{
+    if (ReConnectService() != TELEPHONY_SUCCESS) {
+        TELEPHONY_LOGE("ipc reconnect failed!");
+        return TELEPHONY_ERR_IPC_CONNECT_STUB_FAIL;
+    }
+    std::shared_lock<ffrt::shared_mutex> lock(clientLock_);
+    if (callManagerServicePtr_ == nullptr) {
+        TELEPHONY_LOGE("callManagerServicePtr_ is null");
+        return TELEPHONY_ERR_LOCAL_PTR_NULL;
+    }
+    int32_t errCode = callManagerServicePtr_->MakeDirectCall(number);
+    if (errCode != TELEPHONY_SUCCESS) {
+        TELEPHONY_LOGE("MakeDirectCall failed, errcode:%{public}d", errCode);
         return errCode;
     }
     return TELEPHONY_SUCCESS;
@@ -1529,6 +1548,20 @@ int32_t CallManagerProxy::GetVoIPCallState(int32_t &state)
     return TELEPHONY_SUCCESS;
 }
 
+int32_t CallManagerProxy::GetVoipCallState()
+{
+    if (ReConnectService() != TELEPHONY_SUCCESS) {
+        TELEPHONY_LOGE("ipc reconnect failed!");
+        return TELEPHONY_ERR_IPC_CONNECT_STUB_FAIL;
+    }
+    std::shared_lock<ffrt::shared_mutex> lock(clientLock_);
+    if (callManagerServicePtr_ == nullptr) {
+        TELEPHONY_LOGE("callManagerServicePtr_ is null");
+        return TELEPHONY_ERR_LOCAL_PTR_NULL;
+    }
+    return callManagerServicePtr_->GetVoipCallState();
+}
+
 int32_t CallManagerProxy::SetVoIPCallInfo(int32_t callId, int32_t state, std::string phoneNumber)
 {
     if (ReConnectService() != TELEPHONY_SUCCESS) {
@@ -1954,6 +1987,20 @@ int32_t CallManagerProxy::RejectCall()
     return TELEPHONY_SUCCESS;
 }
 
+int32_t CallManagerProxy::RejectCall(RejectType rejectType)
+{
+    if (ReConnectService() != TELEPHONY_SUCCESS) {
+        TELEPHONY_LOGE("ipc reconnect failed!");
+        return TELEPHONY_ERR_IPC_CONNECT_STUB_FAIL;
+    }
+    std::shared_lock<ffrt::shared_mutex> lock(clientLock_);
+    if (callManagerServicePtr_ == nullptr) {
+        TELEPHONY_LOGE("callManagerServicePtr_ is null");
+        return TELEPHONY_ERR_LOCAL_PTR_NULL;
+    }
+    return callManagerServicePtr_->RejectCall(rejectType);
+}
+
 int32_t CallManagerProxy::HangUpCall()
 {
     if (ReConnectService() != TELEPHONY_SUCCESS) {
@@ -1991,5 +2038,79 @@ int32_t CallManagerProxy::GetCallTransferInfo(const std::string number, CallTran
     }
     return TELEPHONY_SUCCESS;
 }
+
+#ifdef CALL_MANAGER_CALL_TRANSFER
+int32_t CallManagerProxy::RegisterTransferController(std::unique_ptr<TransferControl> &transferControl)
+{
+    TELEPHONY_LOGI("CallManagerProxy::RegisterTransferController");
+    if (transferControl == nullptr) {
+        TELEPHONY_LOGE("CallManagerProxy::RegisterTransferController transferControl is nullptr");
+        return TELEPHONY_ERR_ARGUMENT_INVALID;
+    }
+
+    if (isTransferCbRegistered_.load()) {
+        TELEPHONY_LOGE("CallManagerProxy::RegisterTransferController you have already register callback yet!");
+        return TELEPHONY_ERR_REGISTER_CALLBACK_FAIL;
+    }
+
+    std::shared_lock<ffrt::shared_mutex> lock(clientLock_);
+    if (callManagerServicePtr_ == nullptr) {
+        TELEPHONY_LOGE("CallManagerProxy::RegisterTransferController callManagerServicePtr_ is null");
+        return TELEPHONY_ERR_LOCAL_PTR_NULL;
+    }
+
+    transferControlCallbackPtr_ = sptr<TransferControlCallback>::MakeSptr();
+    if (transferControlCallbackPtr_ == nullptr) {
+        TELEPHONY_LOGE("CallManagerProxy::RegisterTransferController transferControlCallbackPtr_ is nullptr");
+        return TELEPHONY_ERR_LOCAL_PTR_NULL;
+    }
+
+    int32_t ret = callManagerServicePtr_->RegisterTransferController(transferControlCallbackPtr_);
+    if (ret != TELEPHONY_SUCCESS) {
+        transferControlCallbackPtr_ = nullptr;
+        TELEPHONY_LOGE("CallManagerProxy::RegisterTransferController ret: %{public}d", ret);
+        return ret;
+    }
+
+    transferControlCallbackPtr_->SetProcessCallback(std::move(transferControl));
+    isTransferCbRegistered_.store(true);
+    return TELEPHONY_SUCCESS;
+}
+
+int32_t CallManagerProxy::UnRegisterTransferController()
+{
+    TELEPHONY_LOGI("CallManagerProxy::UnRegisterTransferController");
+    std::lock_guard<ffrt::shared_mutex> lock(clientLock_);
+    if (!isTransferCbRegistered_.load()) {
+        TELEPHONY_LOGE("CallManagerProxy::UnRegisterTransferController you haven't register callback yet");
+        return TELEPHONY_ERR_UNREGISTER_CALLBACK_FAIL;
+    }
+
+    if (callManagerServicePtr_ == nullptr) {
+        TELEPHONY_LOGE("CallManagerProxy::UnRegisterTransferController callManagerServicePtr_ is nullptr");
+        return TELEPHONY_ERR_LOCAL_PTR_NULL;
+    }
+
+    int32_t ret = callManagerServicePtr_->UnRegisterTransferController();
+    if (ret != TELEPHONY_SUCCESS) {
+        TELEPHONY_LOGE("CallManagerProxy::UnRegisterTransferController failed, ret: %{public}d", ret);
+        return ret;
+    }
+
+    transferControlCallbackPtr_ = nullptr;
+    isTransferCbRegistered_.store(false);
+    return TELEPHONY_SUCCESS;
+}
+
+int32_t CallManagerProxy::NotifyTransferCallContact(const std::string contactName)
+{
+    std::shared_lock<ffrt::shared_mutex> lock(clientLock_);
+    if (callManagerServicePtr_ == nullptr) {
+        TELEPHONY_LOGE("callManagerServicePtr_ is nullptr");
+        return TELEPHONY_ERR_LOCAL_PTR_NULL;
+    }
+    return callManagerServicePtr_->NotifyTransferCallContact(contactName);
+}
+#endif
 } // namespace Telephony
 } // namespace OHOS

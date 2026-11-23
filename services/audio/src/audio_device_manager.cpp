@@ -34,6 +34,10 @@
 #endif
 #include "bluetooth_call_connection.h"
 
+#ifdef CALL_MANAGER_CALL_TRANSFER
+#include "bluetooth_call.h"
+#endif
+
 namespace OHOS {
 namespace Telephony {
 using namespace AudioStandard;
@@ -147,7 +151,7 @@ void AudioDeviceManager::UpdateNearlinkDeviceName(const std::string &macAddress,
 bool AudioDeviceManager::UpdateDeviceName(const std::string &macAddress, const std::string &deviceName,
     AudioDeviceType deviceType)
 {
-    std::lock_guard<ffrt::mutex> lock(infoMutex_);
+    std::unique_lock<ffrt::mutex> lock(infoMutex_);
     for (auto &device : info_.audioDeviceList) {
         if (device.address == macAddress && (device.deviceType == deviceType)) {
             if (deviceName.length() > kMaxDeviceNameLen) {
@@ -163,6 +167,7 @@ bool AudioDeviceManager::UpdateDeviceName(const std::string &macAddress, const s
                 return false;
             }
             TELEPHONY_LOGI("UpdateDeviceName for type %d", static_cast<int>(deviceType));
+            lock.unlock();
             ReportAudioDeviceInfo();
             return true;
         }
@@ -170,10 +175,57 @@ bool AudioDeviceManager::UpdateDeviceName(const std::string &macAddress, const s
     return false;
 }
 
+#ifdef CALL_MANAGER_CALL_TRANSFER
+bool AudioDeviceManager::IsBluetoothHeadsetConnect()
+{
+    std::lock_guard<ffrt::mutex> lock(infoMutex_);
+    std::vector<AudioDevice>::iterator it = info_.audioDeviceList.begin();
+    while (it != info_.audioDeviceList.end()) {
+        if (it->deviceType == AudioDeviceType::DEVICE_BLUETOOTH_SCO ||
+            it->deviceType == AudioDeviceType::DEVICE_NEARLINK ||
+            it->deviceType == AudioDeviceType::DEVICE_BLUETOOTH_HEARING_AID) {
+            TELEPHONY_LOGI("AudioDeviceManager::IsBluetoothHeadsetConnect");
+            return true;
+        }
+
+        it++;
+    }
+
+    return false;
+}
+#endif
+
+bool AudioDeviceManager::BuildAudioDevice(const std::string &address, AudioDeviceType deviceType,
+    const std::string &deviceName, AudioDevice &audioDevice)
+{
+    if (memset_s(&audioDevice, sizeof(AudioDevice), 0, sizeof(AudioDevice)) != EOK) {
+        TELEPHONY_LOGE("memset_s fail");
+        return false;
+    }
+    audioDevice.deviceType = deviceType;
+    if (address.length() > kMaxAddressLen) {
+        TELEPHONY_LOGE("address is too long");
+        return false;
+    }
+    if (memcpy_s(audioDevice.address, kMaxAddressLen, address.c_str(), address.length()) != EOK) {
+        TELEPHONY_LOGE("memcpy_s address fail");
+        return false;
+    }
+    if (deviceName.length() > kMaxDeviceNameLen) {
+        TELEPHONY_LOGE("deviceName is too long");
+        return false;
+    }
+    if (memcpy_s(audioDevice.deviceName, kMaxDeviceNameLen, deviceName.c_str(), deviceName.length()) != EOK) {
+        TELEPHONY_LOGE("memcpy_s deviceName fail");
+        return false;
+    }
+    return true;
+}
+
 void AudioDeviceManager::AddAudioDeviceList(const std::string &address, AudioDeviceType deviceType,
     const std::string &deviceName)
 {
-    std::lock_guard<ffrt::mutex> lock(infoMutex_);
+    std::unique_lock<ffrt::mutex> lock(infoMutex_);
     std::vector<AudioDevice>::iterator it = info_.audioDeviceList.begin();
     while (it != info_.audioDeviceList.end()) {
         if (it->address == address && it->deviceType == deviceType) {
@@ -188,25 +240,7 @@ void AudioDeviceManager::AddAudioDeviceList(const std::string &address, AudioDev
         }
     }
     AudioDevice audioDevice;
-    if (memset_s(&audioDevice, sizeof(AudioDevice), 0, sizeof(AudioDevice)) != EOK) {
-        TELEPHONY_LOGE("memset_s fail");
-        return;
-    }
-    audioDevice.deviceType = deviceType;
-    if (address.length() > kMaxAddressLen) {
-        TELEPHONY_LOGE("address is too long");
-        return;
-    }
-    if (memcpy_s(audioDevice.address, kMaxAddressLen, address.c_str(), address.length()) != EOK) {
-        TELEPHONY_LOGE("memcpy_s address fail");
-        return;
-    }
-    if (deviceName.length() > kMaxDeviceNameLen) {
-        TELEPHONY_LOGE("deviceName is too long");
-        return;
-    }
-    if (memcpy_s(audioDevice.deviceName, kMaxDeviceNameLen, deviceName.c_str(), deviceName.length()) != EOK) {
-        TELEPHONY_LOGE("memcpy_s deviceName fail");
+    if (!BuildAudioDevice(address, deviceType, deviceName, audioDevice)) {
         return;
     }
     info_.audioDeviceList.push_back(audioDevice);
@@ -219,13 +253,14 @@ void AudioDeviceManager::AddAudioDeviceList(const std::string &address, AudioDev
     if (IsDistributedAudioDeviceType(deviceType)) {
         SetDeviceAvailable(deviceType, true);
     }
+    lock.unlock();
     ReportAudioDeviceInfo();
-    TELEPHONY_LOGI("AddAudioDeviceList success");
+    TELEPHONY_LOGI("AddAudioDeviceList success, deviceType=%{public}d", deviceType);
 }
 
 void AudioDeviceManager::RemoveAudioDeviceList(const std::string &address, AudioDeviceType deviceType)
 {
-    std::lock_guard<ffrt::mutex> lock(infoMutex_);
+    std::unique_lock<ffrt::mutex> lock(infoMutex_);
     bool needAddEarpiece = true;
     std::vector<AudioDevice>::iterator it = info_.audioDeviceList.begin();
     while (it != info_.audioDeviceList.end()) {
@@ -261,6 +296,7 @@ void AudioDeviceManager::RemoveAudioDeviceList(const std::string &address, Audio
     if (needAddEarpiece && deviceType == AudioDeviceType::DEVICE_WIRED_HEADSET && !wiredHeadsetExist) {
         AddEarpiece();
     }
+    lock.unlock();
     sptr<CallBase> liveCall = CallObjectManager::GetAudioLiveCall();
     if (liveCall != nullptr && (liveCall->GetVideoStateType() == VideoStateType::TYPE_VIDEO ||
         liveCall->GetCallType() == CallType::TYPE_SATELLITE)) {
@@ -286,7 +322,7 @@ void AudioDeviceManager::AddEarpiece()
 
 void AudioDeviceManager::ResetBtAudioDevicesList()
 {
-    std::lock_guard<ffrt::mutex> lock(infoMutex_);
+    std::unique_lock<ffrt::mutex> lock(infoMutex_);
     std::vector<AudioDevice>::iterator it = info_.audioDeviceList.begin();
     bool hadBtActived = false;
     while (it != info_.audioDeviceList.end()) {
@@ -299,6 +335,7 @@ void AudioDeviceManager::ResetBtAudioDevicesList()
     }
     SetDeviceAvailable(AudioDeviceType::DEVICE_BLUETOOTH_SCO, false);
     if (hadBtActived) {
+        lock.unlock();
         ReportAudioDeviceInfo();
     }
     TELEPHONY_LOGI("ResetBtAudioDevicesList success");
@@ -336,10 +373,11 @@ void AudioDeviceManager::ResetNearlinkAudioDevicesList()
             ++it;
         }
     }
+    lock.unlock();
     if (hadNearlinkActived) {
         ReportAudioDeviceInfo();
     }
-    lock.unlock();
+
     if (audioDeviceType_ == AudioDeviceType::DEVICE_NEARLINK) {
         TELEPHONY_LOGI("Nearlink SA removed, init audio device");
         ProcessEvent(AudioEvent::INIT_AUDIO_DEVICE);
@@ -360,10 +398,11 @@ void AudioDeviceManager::ResetBtHearingAidDeviceList()
             ++it;
         }
     }
+    lock.unlock();
     if (hadBtHearingAidActived) {
         ReportAudioDeviceInfo();
     }
-    lock.unlock();
+
     if (audioDeviceType_ == AudioDeviceType::DEVICE_BLUETOOTH_HEARING_AID) {
         TELEPHONY_LOGI("Bluetooth SA removed, init audio device");
         ProcessEvent(AudioEvent::INIT_AUDIO_DEVICE);
@@ -564,20 +603,6 @@ void AudioDeviceManager::SetCurrentAudioDevice(AudioDeviceType deviceType)
     SetCurrentAudioDevice(device);
 }
 
-bool AudioDeviceManager::SetVirtualCall(bool isVirtual)
-{
-    bool res = AudioStandard::AudioSystemManager::GetInstance()->SetVirtualCall(isVirtual);
-    TELEPHONY_LOGI("Virtualcall SetVirtualCall: %{public}d, res: %{public}d.", isVirtual, res);
-    return res;
-}
-
-bool AudioDeviceManager::GetVirtualCall()
-{
-    bool res = AudioStandard::AudioSystemManager::GetInstance()->GetVirtualCall();
-    TELEPHONY_LOGI("Virtualcall GetVirtualCall res: %{public}d.", res);
-    return res;
-}
-
 void AudioDeviceManager::SetCurrentAudioDevice(const AudioDevice &device)
 {
     AudioDeviceType deviceType = device.deviceType;
@@ -618,7 +643,10 @@ int32_t AudioDeviceManager::ReportAudioDeviceChange(const AudioDevice &device)
     if (audioDeviceType_ == AudioDeviceType::DEVICE_UNKNOWN) {
         audioDeviceType_ = DelayedSingleton<AudioControlManager>::GetInstance()->GetInitAudioDeviceType();
     }
-    info_.currentAudioDevice.deviceType = audioDeviceType_;
+    {
+        std::lock_guard<ffrt::mutex> lock(infoMutex_);
+        info_.currentAudioDevice.deviceType = audioDeviceType_;
+    }
     std::string address = device.address;
     std::string deviceName = device.deviceName;
     if (audioDeviceType_ == AudioDeviceType::DEVICE_BLUETOOTH_SCO) {
@@ -639,15 +667,16 @@ int32_t AudioDeviceManager::ReportAudioDeviceChange(const AudioDevice &device)
         UpdateBtHearingAidDevice(address, deviceName);
     }
 #endif
-    return CopyDeviceData(address, deviceName);
+    return SyncAudioDeviceInfo(address, deviceName);
 }
 
-int32_t AudioDeviceManager::CopyDeviceData(const std::string &address, const std::string &deviceName)
+int32_t AudioDeviceManager::SyncAudioDeviceInfo(const std::string &address, const std::string &deviceName)
 {
     if (address.length() > kMaxAddressLen) {
         TELEPHONY_LOGE("address is not too long");
         return TELEPHONY_ERR_ARGUMENT_INVALID;
     }
+    std::unique_lock<ffrt::mutex> lock(infoMutex_);
     if (memset_s(info_.currentAudioDevice.address, kMaxAddressLen + 1, 0, kMaxAddressLen + 1) != EOK) {
         TELEPHONY_LOGE("failed to memset_s currentAudioDevice.address");
         return TELEPHONY_ERR_MEMSET_FAIL;
@@ -669,6 +698,7 @@ int32_t AudioDeviceManager::CopyDeviceData(const std::string &address, const std
         TELEPHONY_LOGE("memcpy_s deviceName fail");
         return TELEPHONY_ERR_MEMCPY_FAIL;
     }
+    lock.unlock();
     return ReportAudioDeviceInfo();
 }
 
@@ -747,9 +777,9 @@ int32_t AudioDeviceManager::ReportAudioDeviceInfo(sptr<CallBase> call)
         TELEPHONY_LOGE("call is nullptr.");
         return TELEPHONY_ERR_ARGUMENT_NULL;
     }
+    std::lock_guard<ffrt::mutex> lock(infoMutex_);
     info_.callId = call->GetCallID();
     CallType currentCallType = call->GetCallType();
-    TelCallState currentTelCallState = call->GetTelCallState();
     if (currentCallType == CallType::TYPE_VOIP || currentCallType == CallType::TYPE_BLUETOOTH) {
         info_.isMuted = call->IsMuted();
     } else {
@@ -758,18 +788,10 @@ int32_t AudioDeviceManager::ReportAudioDeviceInfo(sptr<CallBase> call)
     if (currentCallType == CallType::TYPE_VOIP) {
         info_.isMicDisabled = call->IsMicDisabled();
     }
+
+    std::vector<AudioDevice> transferCallIgnoreDeviceList = {};
     AudioDeviceType deviceType = info_.currentAudioDevice.deviceType;
-    if (currentCallType == CallType::TYPE_BLUETOOTH &&
-        (currentTelCallState == TelCallState::CALL_STATUS_ACTIVE ||
-        currentTelCallState == TelCallState::CALL_STATUS_DIALING ||
-        currentTelCallState == TelCallState::CALL_STATUS_ALERTING)) {
-        bool state = DelayedSingleton<BluetoothCallConnection>::GetInstance()->GetBtCallScoConnected();
-        if (state) {
-            info_.currentAudioDevice.deviceType = AudioDeviceType::DEVICE_SPEAKER;
-        } else {
-            info_.currentAudioDevice.deviceType = AudioDeviceType::DEVICE_EARPIECE;
-        }
-    }
+    UpdateDeviceTypeForBtCall(call, transferCallIgnoreDeviceList);
     TELEPHONY_LOGI("report audio device info, currentAudioDeviceType:%{public}d, "
         "mute:%{public}d, mic disabled:%{public}d, callId:%{public}d",
         info_.currentAudioDevice.deviceType, info_.isMuted, info_.isMicDisabled, info_.callId);
@@ -778,8 +800,88 @@ int32_t AudioDeviceManager::ReportAudioDeviceInfo(sptr<CallBase> call)
         static_cast<int32_t>(info_.currentAudioDevice.deviceType));
     int32_t ret = DelayedSingleton<CallAbilityReportProxy>::GetInstance()->ReportAudioDeviceChange(info_);
     info_.currentAudioDevice.deviceType = deviceType;
+
+#ifdef CALL_MANAGER_CALL_TRANSFER
+    UpdateTransferCallDeviceEnd(call, transferCallIgnoreDeviceList);
+#endif
+
     return ret;
 }
+
+void AudioDeviceManager::UpdateDeviceTypeForBtCall(sptr<CallBase> call,
+    std::vector<AudioDevice> &transferCallIgnoreDeviceList)
+{
+    /* for WearableDevice, VoIP call path is bluetooth --> sceneboard --> CallServiceKit --> CallManager,
+    so audio device need changed by BT-SCO connect status */
+    CallType currentCallType = call->GetCallType();
+    if ((currentCallType != CallType::TYPE_BLUETOOTH) &&
+        !(currentCallType == CallType::TYPE_VOIP && CallManagerUtils::IsWearableDevice())) {
+        return;
+    }
+
+#ifdef CALL_MANAGER_CALL_TRANSFER
+    if (call->IsTransferCall()) {
+        UpdateTransferCallDeviceBegin(transferCallIgnoreDeviceList);
+        return;
+    }
+#endif
+
+    TelCallState currentTelCallState = call->GetTelCallState();
+    if (currentTelCallState != TelCallState::CALL_STATUS_ACTIVE &&
+        currentTelCallState != TelCallState::CALL_STATUS_DIALING &&
+        currentTelCallState != TelCallState::CALL_STATUS_ALERTING &&
+        currentTelCallState != TelCallState::CALL_STATUS_INCOMING) {
+        return;
+    }
+
+    bool isBtCallScoConnected = DelayedSingleton<BluetoothCallConnection>::GetInstance()->GetBtCallScoConnected();
+    if (isBtCallScoConnected) {
+        info_.currentAudioDevice.deviceType = AudioDeviceType::DEVICE_SPEAKER;
+    } else {
+        info_.currentAudioDevice.deviceType = AudioDeviceType::DEVICE_EARPIECE;
+    }
+}
+
+#ifdef CALL_MANAGER_CALL_TRANSFER
+void AudioDeviceManager::UpdateTransferCallDeviceBegin(std::vector<AudioDevice> &transferCallIgnoreDeviceList)
+{
+    transferCallIgnoreDeviceList.clear();
+    std::vector<AudioDevice>::iterator it = info_.audioDeviceList.begin();
+    while (it != info_.audioDeviceList.end()) {
+        if (it->deviceType == AudioDeviceType::DEVICE_BLUETOOTH_SCO ||
+            it->deviceType == AudioDeviceType::DEVICE_NEARLINK ||
+            it->deviceType == AudioDeviceType::DEVICE_BLUETOOTH_HEARING_AID ||
+            it->deviceType == AudioDeviceType::DEVICE_DISTRIBUTED_AUTOMOTIVE) {
+            TELEPHONY_LOGI("AudioDeviceManager::UpdateTransferCallDeviceBegin, deviceType=%{public}d", it->deviceType);
+            transferCallIgnoreDeviceList.push_back(std::move(*it));
+            it = info_.audioDeviceList.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
+    if (info_.currentAudioDevice.deviceType == AudioDeviceType::DEVICE_BLUETOOTH_SCO ||
+        info_.currentAudioDevice.deviceType == AudioDeviceType::DEVICE_NEARLINK ||
+        info_.currentAudioDevice.deviceType == AudioDeviceType::DEVICE_BLUETOOTH_HEARING_AID ||
+        info_.currentAudioDevice.deviceType == AudioDeviceType::DEVICE_DISTRIBUTED_AUTOMOTIVE) {
+        TELEPHONY_LOGI("AudioDeviceManager::UpdateTransferCallDeviceBegin, deviceType=%{public}d",
+            info_.currentAudioDevice.deviceType);
+        info_.currentAudioDevice.deviceType = AudioDeviceType::DEVICE_EARPIECE;
+    }
+}
+
+void AudioDeviceManager::UpdateTransferCallDeviceEnd(sptr<CallBase> call,
+    std::vector<AudioDevice> &transferCallIgnoreDeviceList)
+{
+    std::vector<AudioDevice>::iterator it = transferCallIgnoreDeviceList.begin();
+    while (it != transferCallIgnoreDeviceList.end()) {
+        TELEPHONY_LOGI("AudioDeviceManager::UpdateTransferCallDeviceEnd, deviceType=%{public}d", it->deviceType);
+        info_.audioDeviceList.push_back(std::move(*it));
+        it = transferCallIgnoreDeviceList.erase(it);
+    }
+    transferCallIgnoreDeviceList.clear();
+}
+#endif
 
 AudioDeviceType AudioDeviceManager::GetCurrentAudioDevice()
 {

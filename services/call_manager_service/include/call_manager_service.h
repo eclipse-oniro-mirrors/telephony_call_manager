@@ -33,6 +33,7 @@
 #include "system_ability_definition.h"
 #include "bluetooth_call_state.h"
 #include "challenge_token_manager.h"
+#include "dialog_ability_connection.h"
 
 namespace OHOS {
 namespace Telephony {
@@ -127,6 +128,15 @@ public:
      * @return Returns 0 on success, others on failure.
      */
     int32_t MakeCall(std::string number) override;
+
+    /**
+     * MakeDirectCall
+     *
+     * @brief Make a direct phone call
+     * @param number[in], call param.
+     * @return Returns 0 on success, others on failure.
+     */
+    int32_t MakeDirectCall(std::string number) override;
 
     /**
      * @brief Make a phone call with options, generate a token for the call
@@ -714,6 +724,14 @@ public:
     int32_t GetVoIPCallInfo(int32_t &callId, int32_t &state, std::string &phoneNumber) override;
 
     /**
+     * GetVoipCallState
+     *
+     * @brief Get the call state of the VoIP calls in the call object list
+     * @return Returns the call state on success, others on failure.
+     */
+    int32_t GetVoipCallState() override;
+
+    /**
      * Handle special code from dialer.
      *
      * @param specialCode[in], special code
@@ -916,6 +934,15 @@ public:
     int32_t RejectCall() override;
 
     /**
+     * RejectCall
+     *
+     * @brief Reject a phone call by reject type
+     * @param rejectType[in], the reject type
+     * @return Returns 0 on success, others on failure.
+     */
+    int32_t RejectCall(RejectType rejectType) override;
+
+    /**
      * HangUpCall
      *
      * @brief Hang up the phone by call manager
@@ -933,6 +960,12 @@ public:
      */
     int32_t GetCallTransferInfo(const std::string number, CallTransferType type) override;
 
+#ifdef CALL_MANAGER_CALL_TRANSFER
+    int32_t RegisterTransferController(const sptr<ITransferControlCallback> callback) override;
+    int32_t UnRegisterTransferController() override;
+    int32_t NotifyTransferCallContact(const std::string &contactName) override;
+#endif
+
     /**
      * @brief Check if recording permission is allowed for the call
      * @param cellularRecordPhoneNum[in], phone number of the call to check
@@ -949,8 +982,12 @@ private:
     int32_t HandleCeliaAutoAnswerCall(int32_t callId, bool enable);
     int32_t HandleVoIPCallEvent(int32_t callId, std::string &eventName);
     void BtCallWaitSlotId(AppExecFwk::PacMap &dialInfo, const std::u16string &number);
+    int32_t HandleDialCall(std::u16string number, AppExecFwk::PacMap &extras);
+    int32_t DialCallCore(std::u16string number, AppExecFwk::PacMap &extras);
+    int32_t StartContactsDialog(std::string number);
     bool CheckSetTelephonyStatePermission();
     bool CheckCallerIsSystemApp();
+    bool IsBackupSlotIdValid();
 
 private:
     enum ServiceRunningState {
@@ -976,6 +1013,7 @@ private:
     int64_t bindTime_ = 0L;
     int32_t spendTime_ = 0;
     sptr<ICallStatusCallback> bluetoothCallCallbackPtr_ = nullptr;
+    sptr<DialogAbilityConnection> dialogAbilityConnection_ = nullptr;
     std::shared_ptr<BluetoothCallState> bluetoothCallObserver_ = nullptr;
     std::shared_ptr<CallStatusManager> callStatusManagerPtr_ = nullptr;
     ffrt::mutex callTransferLock_;

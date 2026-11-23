@@ -77,8 +77,8 @@
 #include "wired_headset.h"
 #include "call_status_policy.h"
 #include "bluetooth_call.h"
+#include "call_records_handler.h"
 #include "datashare_helper.h"
-#include "incoming_flash_reminder.h"
 
 namespace OHOS {
 namespace Telephony {
@@ -831,8 +831,8 @@ HWTEST_F(ZeroBranch4Test, Telephony_CallControlManager_002, TestSize.Level0)
     ASSERT_NE(callControlManager->SetCallRestriction(INVALID_CALLID, callRestrictionInfo), TELEPHONY_SUCCESS);
     ASSERT_NE(callControlManager->SetCallRestriction(slotId, callRestrictionInfo), TELEPHONY_SUCCESS);
     CallTransferType callTransferType = CallTransferType::TRANSFER_TYPE_BUSY;
-    ASSERT_NE(callControlManager->GetCallTransferInfo(INVALID_CALLID, callTransferType), TELEPHONY_SUCCESS);
-    ASSERT_NE(callControlManager->GetCallTransferInfo(slotId, callTransferType), TELEPHONY_SUCCESS);
+    ASSERT_NE(callControlManager->GetCallTransferInfo(INVALID_CALLID, callTransferType, true), TELEPHONY_SUCCESS);
+    ASSERT_NE(callControlManager->GetCallTransferInfo(slotId, callTransferType, true), TELEPHONY_SUCCESS);
     CallTransferInfo info;
     ASSERT_NE(callControlManager->SetCallTransferInfo(INVALID_CALLID, info), TELEPHONY_SUCCESS);
     ASSERT_NE(callControlManager->SetCallTransferInfo(slotId, info), TELEPHONY_SUCCESS);
@@ -886,8 +886,8 @@ HWTEST_F(ZeroBranch4Test, Telephony_CallControlManager_003, TestSize.Level0)
     ASSERT_NE(callControlManager->SetCallRestriction(INVALID_CALLID, callRestrictionInfo), TELEPHONY_SUCCESS);
     ASSERT_NE(callControlManager->SetCallRestriction(SIM1_SLOTID, callRestrictionInfo), TELEPHONY_SUCCESS);
     CallTransferType callTransferType = CallTransferType::TRANSFER_TYPE_BUSY;
-    ASSERT_NE(callControlManager->GetCallTransferInfo(INVALID_CALLID, callTransferType), TELEPHONY_SUCCESS);
-    ASSERT_NE(callControlManager->GetCallTransferInfo(SIM1_SLOTID, callTransferType), TELEPHONY_SUCCESS);
+    ASSERT_NE(callControlManager->GetCallTransferInfo(INVALID_CALLID, callTransferType, true), TELEPHONY_SUCCESS);
+    ASSERT_NE(callControlManager->GetCallTransferInfo(SIM1_SLOTID, callTransferType, true), TELEPHONY_SUCCESS);
     CallTransferInfo callTransferInfo;
     ASSERT_NE(callControlManager->SetCallTransferInfo(INVALID_CALLID, callTransferInfo), TELEPHONY_SUCCESS);
     ASSERT_NE(callControlManager->SetCallTransferInfo(SIM1_SLOTID, callTransferInfo), TELEPHONY_SUCCESS);
@@ -1020,7 +1020,7 @@ HWTEST_F(ZeroBranch4Test, Telephony_CallControlManager_005, TestSize.Level0)
     callControlManager->SetVoIPCallState(3);
     callControlManager->SetVoIPCallState(2);
     callControlManager->DisconnectAllCalls();
-    callControlManager->SetVirtualCall(true);
+    callControlManager->SetRemoteControlEnable(true);
     callControlManager->PreloadCallUi(true, callingPid);
     callControlManager->PreloadCallUi(false, callingPid);
     callControlManager->SetRegMmiCodeCallbackState(true);
@@ -1238,6 +1238,7 @@ HWTEST_F(ZeroBranch4Test, Telephony_CallControlManager_010, Function | MediumTes
     std::shared_ptr<CallControlManager> callControlManager = std::make_shared<CallControlManager>();
     callControlManager->Init();
     DialParaInfo info;
+    info.callType = CallType::TYPE_BLUETOOTH;
     sptr<CallBase> call = (std::make_unique<IMSCall>(info)).release();
     call->SetCallType(CallType::TYPE_IMS);
     TelCallState priorState = TelCallState::CALL_STATUS_DIALING;
@@ -1268,10 +1269,6 @@ HWTEST_F(ZeroBranch4Test, Telephony_CallControlManager_010, Function | MediumTes
     call->SetTelCallState(TelCallState::CALL_STATUS_IDLE);
     call->SetCallId(0);
     EXPECT_EQ(callControlManager->PostDialProceed(0, false), CALL_ERR_CALL_STATE_MISMATCH_OPERATION);
-    call->SetTelCallState(TelCallState::CALL_STATUS_DISCONNECTED);
-    EXPECT_EQ(callControlManager->PostDialProceed(0, false), CALL_ERR_CALL_STATE_MISMATCH_OPERATION);
-    call->SetTelCallState(TelCallState::CALL_STATUS_DISCONNECTING);
-    EXPECT_EQ(callControlManager->PostDialProceed(0, false), CALL_ERR_CALL_STATE_MISMATCH_OPERATION);
     call->SetTelCallState(TelCallState::CALL_STATUS_ANSWERED);
     EXPECT_NE(callControlManager->PostDialProceed(0, false), CALL_ERR_CALL_STATE_MISMATCH_OPERATION);
     call->SetTelCallState(TelCallState::CALL_STATUS_WAITING);
@@ -1280,6 +1277,10 @@ HWTEST_F(ZeroBranch4Test, Telephony_CallControlManager_010, Function | MediumTes
     EXPECT_NE(callControlManager->PostDialProceed(0, false), CALL_ERR_CALL_STATE_MISMATCH_OPERATION);
     call->SetTelCallState(TelCallState::CALL_STATUS_ACTIVE);
     EXPECT_NE(callControlManager->SetMuted(false), CALL_ERR_AUDIO_SETTING_MUTE_FAILED);
+    call->SetTelCallState(TelCallState::CALL_STATUS_DISCONNECTING);
+    EXPECT_EQ(callControlManager->PostDialProceed(0, false), CALL_ERR_CALL_STATE_MISMATCH_OPERATION);
+    call->SetTelCallState(TelCallState::CALL_STATUS_DISCONNECTED);
+    EXPECT_EQ(callControlManager->PostDialProceed(0, false), CALL_ERR_CALL_STATE_MISMATCH_OPERATION);
     callControlManager->DisconnectAllCalls();
 }
 
@@ -1330,7 +1331,7 @@ HWTEST_F(ZeroBranch4Test, Telephony_CallControlManager_012, Function | MediumTes
     EXPECT_EQ(callControlManager->SetCallRestriction(-1, restrictionInfo), CALL_ERR_INVALID_SLOT_ID);
     EXPECT_EQ(callControlManager->SetCallRestrictionPassword(-1, CallRestrictionType::RESTRICTION_TYPE_ALL_INCOMING,
         "", ""), CALL_ERR_INVALID_SLOT_ID);
-    EXPECT_EQ(callControlManager->GetCallTransferInfo(-1, CallTransferType::TRANSFER_TYPE_UNCONDITIONAL),
+    EXPECT_EQ(callControlManager->GetCallTransferInfo(-1, CallTransferType::TRANSFER_TYPE_UNCONDITIONAL, true),
         CALL_ERR_INVALID_SLOT_ID);
     CallTransferInfo callTransferInfo;
     EXPECT_EQ(callControlManager->SetCallTransferInfo(-1, callTransferInfo), CALL_ERR_INVALID_SLOT_ID);
@@ -1389,6 +1390,88 @@ HWTEST_F(ZeroBranch4Test, Telephony_CallControlManager_013, Function | MediumTes
     CallObjectManager::callObjectPtrList_.push_back(incomingCall);
     ASSERT_TRUE(callControlManager->HangUpOtherCall(1));
 #endif
+}
+
+/**
+ * @tc.number   Telephony_CallControlManager_014
+ * @tc.name     test CallControlManager
+ * @tc.desc     Function test
+ */
+HWTEST_F(ZeroBranch4Test, Telephony_CallControlManager_014, Function | MediumTest | Level1)
+{
+    CallObjectManager::callObjectPtrList_.clear();
+    std::shared_ptr<CallControlManager> callControlManager = std::make_shared<CallControlManager>();
+    if (callControlManager->CallRequestHandlerPtr_ == nullptr) {
+        callControlManager->CallRequestHandlerPtr_ = std::make_unique<CallRequestHandler>();
+        callControlManager->CallRequestHandlerPtr_->callRequestProcessPtr_ = nullptr;
+    }
+    DialParaInfo dialParaInfo;
+    sptr<CallBase> callObjectPtr = new CSCall(dialParaInfo);
+    callObjectPtr->SetCallId(VALID_CALLID);
+    callObjectPtr->SetCallRunningState(CallRunningState::CALL_RUNNING_STATE_RINGING);
+    callObjectPtr->SetTelCallState(TelCallState::CALL_STATUS_ALERTING);
+    CallObjectManager::AddOneCallObject(callObjectPtr);
+    std::u16string textMessage = u"";
+    EXPECT_EQ(callControlManager->RejectCall(VALID_CALLID, false, textMessage, RejectType::CALL_REJECT_NORMAL),
+        CALL_ERR_ILLEGAL_CALL_OPERATION);
+    CallObjectManager::DeleteOneCallObject(callObjectPtr);
+    CallObjectManager::callObjectPtrList_.clear();
+}
+
+/**
+ * @tc.number   Telephony_CallControlManager_015
+ * @tc.name     test CallControlManager
+ * @tc.desc     Function test
+ */
+HWTEST_F(ZeroBranch4Test, Telephony_CallControlManager_015, Function | MediumTest | Level1)
+{
+    CallObjectManager::callObjectPtrList_.clear();
+    std::shared_ptr<CallControlManager> callControlManager = std::make_shared<CallControlManager>();
+    if (callControlManager->CallRequestHandlerPtr_ == nullptr) {
+        callControlManager->CallRequestHandlerPtr_ = std::make_unique<CallRequestHandler>();
+        callControlManager->CallRequestHandlerPtr_->callRequestProcessPtr_ = nullptr;
+    }
+    DialParaInfo dialParaInfo;
+    sptr<CallBase> callObjectPtr = new CSCall(dialParaInfo);
+    callObjectPtr->SetCallId(VALID_CALLID);
+    callObjectPtr->SetCallRunningState(CallRunningState::CALL_RUNNING_STATE_RINGING);
+    callObjectPtr->SetTelCallState(TelCallState::CALL_STATUS_INCOMING);
+    CallObjectManager::AddOneCallObject(callObjectPtr);
+    std::u16string textMessage = u"";
+    EXPECT_EQ(callControlManager->RejectCall(VALID_CALLID, false, textMessage, RejectType::CALL_REJECT_MISSED_CALL),
+        TELEPHONY_SUCCESS);
+    CallObjectManager::DeleteOneCallObject(callObjectPtr);
+    CallObjectManager::callObjectPtrList_.clear();
+    callControlManager->StartFlashRemind();
+    callControlManager->StopFlashRemind();
+}
+
+/**
+ * @tc.number   Telephony_CallControlManager_016
+ * @tc.name     test CallControlManager
+ * @tc.desc     Function test
+ */
+HWTEST_F(ZeroBranch4Test, Telephony_CallControlManager_016, Function | MediumTest | Level1)
+{
+    CallObjectManager::callObjectPtrList_.clear();
+    std::shared_ptr<CallControlManager> callControlManager = std::make_shared<CallControlManager>();
+    callControlManager->CallRequestHandlerPtr_ = std::make_unique<CallRequestHandler>();
+    callControlManager->CallRequestHandlerPtr_->Init();
+    DialParaInfo dialParaInfo;
+    sptr<CallBase> callObjectPtr = new CSCall(dialParaInfo);
+    callObjectPtr->SetCallId(VALID_CALLID);
+    callObjectPtr->SetCallRunningState(CallRunningState::CALL_RUNNING_STATE_RINGING);
+    callObjectPtr->SetTelCallState(TelCallState::CALL_STATUS_INCOMING);
+    CallObjectManager::AddOneCallObject(callObjectPtr);
+    EXPECT_EQ(callControlManager->RejectCall(VALID_CALLID, false, u"", RejectType::CALL_REJECT_MISSED_CALL),
+        TELEPHONY_SUCCESS);
+    EXPECT_EQ(callObjectPtr->rejectType_, RejectType::CALL_REJECT_MISSED_CALL);
+    callObjectPtr->rejectType_ = RejectType::CALL_REJECT_NORMAL;
+    callObjectPtr->SetCallId(VALID_CALLID + 1);
+    EXPECT_EQ(callControlManager->RejectCall(INVALID_CALLID, false, u"", RejectType::CALL_REJECT_MISSED_CALL),
+        TELEPHONY_SUCCESS);
+    CallObjectManager::DeleteOneCallObject(callObjectPtr);
+    CallObjectManager::callObjectPtrList_.clear();
 }
 
 /**
@@ -2086,25 +2169,6 @@ HWTEST_F(ZeroBranch4Test, Telephony_CallStatusManager_019, TestSize.Level0)
     ASSERT_TRUE(audioControl->IsScoTemporarilyDisabled());
     CallObjectManager::callObjectPtrList_.clear();
     DelayedSingleton<AudioControlManager>::GetInstance()->UnInit();
-}
-
-HWTEST_F(ZeroBranch4Test, Telephony_CallStatusManager_ActiveHandle_StopTorch, TestSize.Level0)
-{
-    CallObjectManager::callObjectPtrList_.clear();
-    CallObjectManager::voipCallObjectList_.clear();
-    auto runner = AppExecFwk::EventRunner::Create("handler_incoming_flash_reminder");
-    bool stopped = false;
-    auto task = [&stopped]() {
-        stopped = true;
-    };
-    DelayedSingleton<CallControlManager>::GetInstance()->incomingFlashReminder_ =
-        std::make_shared<IncomingFlashReminder>(runner, task);
-    std::shared_ptr<CallStatusManager> callStatusManager = std::make_shared<CallStatusManager>();
-    CallDetailInfo info;
-    EXPECT_EQ(callStatusManager->ActiveHandle(info), TELEPHONY_ERR_LOCAL_PTR_NULL);
-    sleep(1);
-    EXPECT_EQ(stopped, true);
-    DelayedSingleton<CallControlManager>::GetInstance()->incomingFlashReminder_ = nullptr;
 }
 
 /**

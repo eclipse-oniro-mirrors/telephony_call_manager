@@ -20,6 +20,8 @@
 #include "audio_proxy.h"
 #include "bluetooth_call_service.h"
 #include "call_ability_report_proxy.h"
+#include "call_data_base_helper.h"
+#include "call_dialog.h"
 #include "call_manager_dump_helper.h"
 #include "call_manager_errors.h"
 #include "call_manager_hisysevent.h"
@@ -38,6 +40,7 @@
 #include "distributed_call_manager.h"
 #include "call_earthquake_alarm_subscriber.h"
 #include "want_params_wrapper.h"
+#include "settings_datashare_helper.h"
 #include "string_wrapper.h"
 #include "bluetooth_call_connection.h"
 #ifdef SUPPORT_DSOFTBUS
@@ -67,6 +70,7 @@ static constexpr const char *OHOS_PERMISSION_READ_CALL_LOG = "ohos.permission.RE
 static constexpr const char *OHOS_PERMISSION_WRITE_CALL_LOG = "ohos.permission.WRITE_CALL_LOG";
 static constexpr const char *OHOS_PERMISSION_MANAGE_CALL_FOR_DEVICES = "ohos.permission.MANAGE_CALL_FOR_DEVICES";
 static constexpr const char *OHOS_PERMISSION_GET_CALL_TRANSFER_INFO = "ohos.permission.GET_CALL_TRANSFER_INFO";
+static constexpr const char *OHOS_PERMISSION_DIRECT_CALL = "ohos.permission.DIRECT_CALL";
 static constexpr const char *OHOS_PERMISSION_SEND_MESSAGES = "ohos.permission.SEND_MESSAGES";
 static constexpr const char *SLOT_ID = "accountId";
 static constexpr const char *CALL_TYPE = "callType";
@@ -308,6 +312,22 @@ int32_t CallManagerService::DialCall(std::u16string number, AppExecFwk::PacMap &
     }
     DelayedSingleton<CallManagerHisysevent>::GetInstance()->SetDialStartTime();
     StartAsyncTrace(HITRACE_TAG_OHOS, "DialCall", getpid());
+    if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_PLACE_CALL)) {
+        TELEPHONY_LOGE("Permission denied!");
+        CallManagerHisysevent::WriteDialCallFaultEvent(extras.GetIntValue(SLOT_ID), extras.GetIntValue(CALL_TYPE),
+            extras.GetIntValue(VIDEO_STATE), TELEPHONY_ERR_PERMISSION_ERR, OHOS_PERMISSION_PLACE_CALL);
+        FinishAsyncTrace(HITRACE_TAG_OHOS, "DialCall", getpid());
+        return TELEPHONY_ERR_PERMISSION_ERR;
+    }
+    int32_t ret = DialCallCore(number, extras);
+    if (ret != TELEPHONY_SUCCESS) {
+        FinishAsyncTrace(HITRACE_TAG_OHOS, "DialCall", getpid());
+    }
+    return ret;
+}
+ 
+int32_t CallManagerService::DialCallCore(std::u16string number, AppExecFwk::PacMap &extras)
+{
     int32_t uid = IPCSkeleton::GetCallingUid();
     std::string bundleName = "";
     TelephonyPermission::GetBundleNameByUid(uid, bundleName);
@@ -315,13 +335,6 @@ int32_t CallManagerService::DialCall(std::u16string number, AppExecFwk::PacMap &
     challengeTokenMgr_.FillExtrasFromChallengeToken(Str16ToStr8(number), extras);
     if (extras.GetBooleanValue("btSlotIdUnknown", false)) {
         BtCallWaitSlotId(extras, number);
-    }
-    if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_PLACE_CALL)) {
-        TELEPHONY_LOGE("Permission denied!");
-        CallManagerHisysevent::WriteDialCallFaultEvent(extras.GetIntValue(SLOT_ID), extras.GetIntValue(CALL_TYPE),
-            extras.GetIntValue(VIDEO_STATE), TELEPHONY_ERR_PERMISSION_ERR, OHOS_PERMISSION_PLACE_CALL);
-        FinishAsyncTrace(HITRACE_TAG_OHOS, "DialCall", getpid());
-        return TELEPHONY_ERR_PERMISSION_ERR;
     }
 #ifdef OHOS_BUILD_ENABLE_TELEPHONY_CUST
     if (TELEPHONY_CUST_WRAPPER.isChangeDialNumberToTwEmc_ != nullptr &&
@@ -342,14 +355,98 @@ int32_t CallManagerService::DialCall(std::u16string number, AppExecFwk::PacMap &
             DelayedSingleton<CallManagerHisysevent>::GetInstance()->GetErrorDescription(ret, errordesc);
             CallManagerHisysevent::WriteDialCallFaultEvent(extras.GetIntValue(SLOT_ID), extras.GetIntValue(CALL_TYPE),
                 extras.GetIntValue(VIDEO_STATE), ret, errordesc);
-            FinishAsyncTrace(HITRACE_TAG_OHOS, "DialCall", getpid());
         }
         return ret;
     } else {
         TELEPHONY_LOGE("callControlManagerPtr_ is nullptr!");
-        FinishAsyncTrace(HITRACE_TAG_OHOS, "DialCall", getpid());
         return TELEPHONY_ERR_LOCAL_PTR_NULL;
     }
+}
+
+int32_t CallManagerService::MakeDirectCall(std::string number)
+{
+    if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_DIRECT_CALL)) {
+        TELEPHONY_LOGE("Permission denied!");
+        return TELEPHONY_ERR_PERMISSION_ERR;
+    }
+#ifdef SUPPORT_DSOFTBUS
+    auto dcMgrInstance = DelayedSingleton<DistributedCommunicationManager>::GetInstance();
+    if (dcMgrInstance != nullptr && dcMgrInstance->IsSinkRole() && dcMgrInstance->IsConnected()) {
+        return TELEPHONY_ERR_FAIL;
+    }
+#endif
+    std::string newPhoneNum =
+        DelayedSingleton<CallNumberUtils>::GetInstance()->RemoveSeparatorsPhoneNumber(number);
+    bool isMMiCode = DelayedSingleton<CellularCallConnection>::GetInstance()->IsMmiCode(0, newPhoneNum);
+    if (isMMiCode) {
+        TELEPHONY_LOGE("Mmi code not support");
+        return TELEPHONY_ERR_ARGUMENT_INVALID;
+    }
+    auto callerToken = IPCSkeleton::GetCallingTokenID();
+    int32_t ret = PrivacyKit::AddPermissionUsedRecord(callerToken, OHOS_PERMISSION_DIRECT_CALL, 1, 0);
+    if (ret != 0) {
+        TELEPHONY_LOGE("AddPermissionUsedRecord failed for granted permission!");
+    }
+    std::vector<IccAccountInfo> iccAccountInfoList;
+    ret = CoreServiceClient::GetInstance().GetActiveSimAccountInfoList(iccAccountInfoList);
+    bool isMultiSim = (ret == TELEPHONY_SUCCESS && iccAccountInfoList.size() >= 2);
+    int32_t defaultVoiceSlotId = CoreServiceClient::GetInstance().GetDefaultVoiceSlotId();
+    bool isDefaultVoiceSlotIdValid =
+        DelayedSingleton<CallNumberUtils>::GetInstance()->IsValidSlotId(defaultVoiceSlotId);
+    bool isTstsModeEnabled = (ret == TELEPHONY_SUCCESS && iccAccountInfoList.size() == 3);
+    bool isBackupSlotIdValid = false;
+    if (isTstsModeEnabled) {
+        isBackupSlotIdValid = IsBackupSlotIdValid();
+    }
+    if (!isMultiSim || (isDefaultVoiceSlotIdValid && !isBackupSlotIdValid)) {
+        TELEPHONY_LOGI("dial directly");
+        int32_t accountId = iccAccountInfoList.size() == 1 ? iccAccountInfoList[0].slotIndex : defaultVoiceSlotId;
+        AppExecFwk::PacMap extras;
+        extras.PutIntValue(SLOT_ID, accountId);
+        ret = DialCallCore(Str8ToStr16(number), extras);
+        return ret;
+    }
+    return StartContactsDialog(number);
+}
+
+bool CallManagerService::IsBackupSlotIdValid()
+{
+    auto datashareHelper = SettingsDataShareHelper::GetInstance();
+    if (datashareHelper == nullptr) {
+        TELEPHONY_LOGE("datashareHelper is nullptr!");
+        return false;
+    } else {
+        std::string backupVoiceSlotId {"-1"};
+        OHOS::Uri uri("datashare:///com.ohos.settingsdata/entry/settingsdata/"
+                        "SETTINGSDATA?Proxy=true&key=backup_voice_slot_id");
+        datashareHelper->Query(uri, "backup_voice_slot_id", backupVoiceSlotId);
+        int32_t backupSlotId = static_cast<int32_t>(std::strtol(backupVoiceSlotId.c_str(), nullptr, 10));
+        return DelayedSingleton<CallNumberUtils>::GetInstance()->IsValidSlotId(backupSlotId);
+    }
+}
+
+int32_t CallManagerService::StartContactsDialog(std::string number)
+{
+    bool isAirplaneModeOn = false;
+    std::shared_ptr<CallDataBaseHelper> callDataPtr = DelayedSingleton<CallDataBaseHelper>::GetInstance();
+    if (callDataPtr == nullptr) {
+        TELEPHONY_LOGE("callDataPtr is nullptr");
+        return TELEPHONY_ERR_LOCAL_PTR_NULL;
+    }
+    int32_t ret = callDataPtr->GetAirplaneMode(isAirplaneModeOn);
+    if (ret == TELEPHONY_SUCCESS && isAirplaneModeOn) {
+        DelayedSingleton<CallDialog>::GetInstance()->DialogConnectExtension("CALL_FAILED_IN_AIRPLANE_MODE");
+        return TELEPHONY_ERR_AIRPLANE_MODE_ON;
+    }
+    int32_t uid = IPCSkeleton::GetCallingUid();
+    std::string bundleName = "";
+    TelephonyPermission::GetBundleNameByUid(uid, bundleName);
+    std::string identity = IPCSkeleton::ResetCallingIdentity();
+    dialogAbilityConnection_ = sptr<DialogAbilityConnection>::MakeSptr();
+    ret = dialogAbilityConnection_->OpenSystemDialog("com.ohos.contacts", "DirectDialogExtensionAbility",
+        number, bundleName);
+    IPCSkeleton::SetCallingIdentity(identity);
+    return ret;
 }
 
 void CallManagerService::BtCallWaitSlotId(AppExecFwk::PacMap &dialInfo, const std::u16string &number)
@@ -754,7 +851,7 @@ int32_t CallManagerService::GetCallTransferInfo(int32_t slotId, CallTransferType
         return TELEPHONY_ERR_PERMISSION_ERR;
     }
     if (callControlManagerPtr_ != nullptr) {
-        return callControlManagerPtr_->GetCallTransferInfo(slotId, type);
+        return callControlManagerPtr_->GetCallTransferInfo(slotId, type, true);
     } else {
         TELEPHONY_LOGE("callControlManagerPtr_ is nullptr!");
         return TELEPHONY_ERR_LOCAL_PTR_NULL;
@@ -1481,6 +1578,24 @@ int32_t CallManagerService::GetVoIPCallState(int32_t &state)
     }
 }
 
+int32_t CallManagerService::GetVoipCallState()
+{
+    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
+        TELEPHONY_LOGE("Non-system applications use system APIs!");
+        return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
+    }
+    if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_GET_TELEPHONY_STATE)) {
+        TELEPHONY_LOGE("Permission denied!");
+        return TELEPHONY_ERR_PERMISSION_ERR;
+    }
+    if (callControlManagerPtr_ != nullptr) {
+        return callControlManagerPtr_->GetVoipCallState();
+    } else {
+        TELEPHONY_LOGE("callControlManagerPtr_ is nullptr!");
+        return TELEPHONY_ERR_LOCAL_PTR_NULL;
+    }
+}
+
 int32_t CallManagerService::SetVoIPCallInfo(int32_t callId, int32_t state, std::string phoneNumber)
 {
     if (!CheckCallerIsSystemApp()) {
@@ -1953,6 +2068,24 @@ int32_t CallManagerService::RejectCall()
     }
 }
 
+int32_t CallManagerService::RejectCall(RejectType rejectType)
+{
+    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
+        TELEPHONY_LOGE("Non-system applications use system APIs!");
+        return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
+    }
+    if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_ANSWER_CALL) &&
+        !TelephonyPermission::CheckPermission(OHOS_PERMISSION_MANAGE_CALL_FOR_DEVICES)) {
+        TELEPHONY_LOGE("Permission denied!");
+        return TELEPHONY_ERR_PERMISSION_ERR;
+    }
+    if (callControlManagerPtr_ != nullptr) {
+        return callControlManagerPtr_->RejectCall(INVALID_CALLID, false, u"", rejectType);
+    } else {
+        return TELEPHONY_ERR_LOCAL_PTR_NULL;
+    }
+}
+
 int32_t CallManagerService::HangUpCall()
 {
     if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_ANSWER_CALL) &&
@@ -1990,12 +2123,78 @@ int32_t CallManagerService::GetCallTransferInfo(const std::string number, CallTr
     }
     lastGetCallTransferInfoTimes_[key] = now;
     if (callControlManagerPtr_ != nullptr) {
-        return callControlManagerPtr_->GetCallTransferInfo(slotId, type);
+        return callControlManagerPtr_->GetCallTransferInfo(slotId, type, false);
     } else {
         TELEPHONY_LOGE("callControlManagerPtr_ is nullptr!");
         return TELEPHONY_ERR_LOCAL_PTR_NULL;
     }
 }
+
+#ifdef CALL_MANAGER_CALL_TRANSFER
+int32_t CallManagerService::RegisterTransferController(const sptr<ITransferControlCallback> callback)
+{
+    TELEPHONY_LOGI("CallManagerService::RegisterTransferController");
+    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
+        TELEPHONY_LOGE("CallManagerService::RegisterTransferController Non-system applications use system APIs!");
+        return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
+    }
+
+    if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_SET_TELEPHONY_STATE)) {
+        TELEPHONY_LOGE("CallManagerService::RegisterTransferController Permission denied!");
+        return TELEPHONY_ERR_PERMISSION_ERR;
+    }
+    
+    if (callback == nullptr) {
+        TELEPHONY_LOGE("input argumet is null.");
+        return TELEPHONY_ERR_ARGUMENT_NULL;
+    }
+
+    return DelayedSingleton<BluetoothCallConnection>::GetInstance()->RegisterTransferController(callback);
+}
+
+int32_t CallManagerService::UnRegisterTransferController()
+{
+    TELEPHONY_LOGI("CallManagerService::UnRegisterTransferController");
+    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
+        TELEPHONY_LOGE("CallManagerService::UnRegisterTransferController Non-system applications use system APIs!");
+        return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
+    }
+
+    if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_SET_TELEPHONY_STATE)) {
+        TELEPHONY_LOGE("CallManagerService::UnRegisterTransferController Permission denied!");
+        return TELEPHONY_ERR_PERMISSION_ERR;
+    }
+
+    return DelayedSingleton<BluetoothCallConnection>::GetInstance()->UnRegisterTransferController();
+}
+
+int32_t CallManagerService::NotifyTransferCallContact(const std::string &contactName)
+{
+    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
+        TELEPHONY_LOGE("CallManagerService::NotifyTransferCallContact Non-system applications use system APIs!");
+        return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
+    }
+
+    if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_SET_TELEPHONY_STATE)) {
+        TELEPHONY_LOGE("CallManagerService::NotifyTransferCallContact Permission denied!");
+        return TELEPHONY_ERR_PERMISSION_ERR;
+    }
+
+    sptr<CallBase> call = CallObjectManager::GetIncomingBtTransferCall();
+    if (call != nullptr && callStatusManagerPtr_ != nullptr) {
+        TELEPHONY_LOGI("have incoming BT transfer call");
+        return callStatusManagerPtr_->NotifyTransferCallContact(contactName, call);
+    }
+    TELEPHONY_LOGI("No incoming BT transfer call, cache ANCS contact name");
+    auto btConn = DelayedSingleton<BluetoothCallConnection>::GetInstance();
+    if (btConn == nullptr) {
+        TELEPHONY_LOGI("BluetoothCallConnection is nullptr");
+        return TELEPHONY_ERR_ARGUMENT_NULL;
+    }
+    btConn->CacheAncsContactName(contactName);
+    return TELEPHONY_SUCCESS;
+}
+#endif
 
 int32_t CallManagerService::MakeCallWithToken(std::string number, AppExecFwk::PacMap &options, std::string &token)
 {

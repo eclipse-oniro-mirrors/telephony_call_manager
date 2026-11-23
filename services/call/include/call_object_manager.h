@@ -49,13 +49,15 @@ public:
     static sptr<CallBase> GetOneCallObjectByIndexSlotIdAndCallType(int32_t index, int32_t slotId, CallType callType,
         int32_t phoneIndex);
     static sptr<CallBase> GetOneCallObjectByVoipCallId(std::string voipCallId, std::string bundleName, int32_t uid);
+    static sptr<CallBase> GetDialingCall();
     static void UpdateOneCallObjectByCallId(int32_t callId, TelCallState nextCallState);
     static int32_t UpdateOneVoipCallObjectByCallId(int32_t callId, TelCallState nextCallState);
     static int32_t HasNewCall();
     static int32_t IsNewCallAllowedCreate(bool &enabled);
     static int32_t GetCurrentCallNum();
     static int32_t GetCarrierCallList(std::list<int32_t> &list);
-    static int32_t GetVoipCallNum(bool isOnlyIncludeNonVirtualVoIP = false);
+    static int32_t GetVoipCallNum();
+    static int32_t GetVoipCallCountForRemoteControl();
     static int32_t GetVoipCallList(std::list<int32_t> &list);
     static bool HasRingingMaximum();
     static bool HasDialingMaximum();
@@ -75,7 +77,8 @@ public:
     static bool IsCallExist(TelCallState callState, int32_t &callId);
     static bool IsConferenceCallExist(TelConferenceState state, int32_t &callId);
     static int32_t GetCallNum(TelCallState callState, bool isIncludeVoipCall = true);
-    static std::string GetCallNumber(TelCallState callState, bool isIncludeVoipCall = true);
+    static int32_t GetCallCountForRemoteControl(TelCallState callState);
+    static std::string GetPhoneNumber(TelCallState callState);
     static CallAttributeInfo GetVoipCallInfo();
     static CallAttributeInfo GetActiveVoipCallInfo();
     static void ClearVoipList();
@@ -108,6 +111,15 @@ public:
 #ifdef NOT_SUPPORT_MULTICALL
     static bool HasBtCallWithDifferentNumber(const std::string &accountNumber);
 #endif
+
+#ifdef CALL_MANAGER_CALL_TRANSFER
+    static bool HasNonTransferCall();
+    static sptr<CallBase> GetIncomingBtTransferCall();
+    static bool HasTransferCall();
+    static sptr<CallBase> GetOtherBtTransferCall(int32_t excludeCallId);
+#endif
+
+    static void ConnectAbilityIfNeed(sptr<CallBase> &call);
 
 protected:
     static ffrt::condition_variable cv_;

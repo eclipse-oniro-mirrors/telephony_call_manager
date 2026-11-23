@@ -43,6 +43,8 @@ ohos_static_library("call_manager_test_base") {
     "${CALL_MANAGER_PATH}/frameworks/native/src/native_call_manager_utils.cpp",
     "${CALL_MANAGER_PATH}/frameworks/native/src/nearlink_call_client.cpp",
     "${CALL_MANAGER_PATH}/frameworks/native/src/voip_call_manager_proxy.cpp",
+    "${CALL_MANAGER_PATH}/frameworks/native/src/transfer_control_callback.cpp",
+    "${CALL_MANAGER_PATH}/frameworks/native/src/transfer_control_callback_stub.cpp",
   ]
 
   public_configs = [ ":call_manager_config" ]
@@ -52,6 +54,7 @@ ohos_static_library("call_manager_test_base") {
     "ability_base:want",
     "ability_runtime:ability_manager",
     "ability_runtime:app_manager",
+    "api_metrics:histogrammanager",
     "access_token:libaccesstoken_sdk",
     "c_utils:utils",
     "common_event_service:cesfwk_innerkits",
@@ -68,6 +71,7 @@ ohos_static_library("call_manager_test_base") {
     "safwk:system_ability_fwk",
     "samgr:samgr_proxy",
   ]
+
 
   cflags_cc = [
     "-Wunused",
@@ -126,8 +130,8 @@ group("unittest") {
   deps += [ "call_manager_zero_gtest:tel_call_manager_zero8_gtest" ]
   deps += [ "call_manager_zero_gtest:tel_call_manager_zero9_gtest" ]
   deps += [ "call_manager_zero_gtest:tel_call_manager_zero10_gtest" ]
-  deps += [ "call_manager_zero_gtest:tel_call_manager_zero_flash_reminder_test" ]
   deps += [ "call_manager_zero_gtest:tel_call_manager_zero_super_privacy_gtest" ]
+  deps += [ "call_manager_zero_gtest:tel_call_manager_zero_transfer_callback_gtest" ]
   deps += [ "ui_client:tel_call_manager_ui_test" ]
   deps += [ "call_earthquake_alarm_test:tel_call_earthquake_alarm_test" ]
   deps += [ "call_voice_assistant_test:tel_call_voice_assistant_test" ]
@@ -153,7 +157,9 @@ group("unittest") {
   deps += [ "call_manager_service_test:tel_call_manager_service8_gtest" ]
   deps += [ "call_manager_service_test:tel_call_manager_service9_gtest" ]
   deps += [ "call_manager_service_test:tel_call_manager_service10_gtest" ]
+  deps += [ "call_manager_service_test:tel_call_manager_service12_gtest" ]
   deps += [ "report_call_info_handler_test:tel_report_call_info_handler_test" ]
+  deps += [ "call_state_report_proxy_test:tel_call_state_report_proxy_test" ]
   deps += [ "antifraud_service_test:tel_antifraud_service_test" ]
   deps += [ "antifraud_adapter_test:tel_antifraud_adapter_test" ]
   deps += [ "antifraud_cloud_service_test:tel_antifraud_cloud_service_gtest" ]

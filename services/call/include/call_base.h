@@ -100,6 +100,7 @@ public:
     void SetRingBeginTime(time_t ringBeginTime);
     void SetRingEndTime(time_t ringEndTime);
     void SetAnswerType(CallAnswerType answerType);
+    void SetRejectType(RejectType rejectType);
     time_t GetCallCreateTime();
     CallAnswerType GetAnswerType();
     void SetCallId(int32_t callId);
@@ -166,8 +167,13 @@ public:
     void SetAntiFraudState(int32_t antifraudState);
     void SetApCauseReported(bool isReported);
     bool IsApCauseReported();
-    bool isNonVirtualCall();
-    void SetNonVirtualCall(bool isNonVirtualCall);
+    bool IsRemoteControlEnable();
+    void SetRemoteControl(bool isRemoteControlEnable);
+
+#ifdef CALL_MANAGER_CALL_TRANSFER
+    virtual bool IsTransferCall() {return false;}
+    virtual bool IsTransferCallAndForbidden() {return false;}
+#endif
 
 protected:
     int32_t callId_;
@@ -227,10 +233,11 @@ private:
     int32_t newCallUseBox_ = 0;
     int32_t btCallSlotId_{BT_CALL_INVALID_SLOT};
     int32_t antiFraudState_ = 0;
-    bool isNonVirtualCall_{false};
+    bool isRemoteControlEnable_{false};
     int32_t imsDomain_ = 0;
     bool isMicDisabled_;
     bool isApCauseReported_{false};
+    RejectType rejectType_;
 };
 } // namespace Telephony
 } // namespace OHOS

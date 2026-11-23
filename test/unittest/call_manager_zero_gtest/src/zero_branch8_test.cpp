@@ -24,6 +24,7 @@
 #include "call_ability_connect_callback.h"
 #include "call_broadcast_subscriber.h"
 #include "call_connect_ability.h"
+#include "call_dialog.h"
 #include "call_incoming_filter_manager.h"
 #include "call_object_manager.h"
 #include "call_request_event_handler_helper.h"
@@ -32,6 +33,7 @@
 #include "call_wired_headset.h"
 #include "common_event_manager.h"
 #include "common_event_support.h"
+#include "extension_manager_client.h"
 #include "fold_status_manager.h"
 #include "gtest/gtest.h"
 #include "ims_call.h"
@@ -84,7 +86,7 @@ HWTEST_F(ZeroBranch7Test, Telephony_CallBroadcastSubscriber_001, TestSize.Level0
     subscriber.ConnectCallUiSuperPrivacyModeBroadcast(eventData);
     subscriber.UpdateBluetoothDeviceName(eventData);
     subscriber.UpdateNearlinkDeviceName(eventData);
-    subscriber.ConnectCallUiUserSwitchedBroadcast(eventData);
+    subscriber.HandleUserSwicth(eventData);
     ASSERT_NE(sizeof(eventData), 0);
 }
 
@@ -225,6 +227,33 @@ HWTEST_F(ZeroBranch7Test, Telephony_BluetoothCallConnection_001, TestSize.Level0
     blueToothConnectionPtr->GetMacAddress(1);
 }
 
+HWTEST_F(ZeroBranch7Test, Telephony_BluetoothCallConnection_002, TestSize.Level0)
+{
+    auto blueToothConnectionPtr = DelayedSingleton<BluetoothCallConnection>::GetInstance();
+    if (blueToothConnectionPtr == nullptr) {
+        return;
+    }
+    EXPECT_TRUE(blueToothConnectionPtr != nullptr);
+    std::list<sptr<BluetoothCall>> allCallList;
+    DialParaInfo info;
+    std::string macAddr1 = "abc";
+    std::string macAddr2 = "00:11:22:33:44:55";
+    sptr<BluetoothCall> btCall1 = new BluetoothCall(info, macAddr1, 0);
+    sptr<BluetoothCall> btCall2 = new BluetoothCall(info, macAddr2, 1);
+    allCallList.push_back(btCall1);
+    allCallList.push_back(btCall2);
+    blueToothConnectionPtr->SetMacAddress(1, "00:11:22:33:44:55");
+    blueToothConnectionPtr->SetBtCallScoDisconnPhoneIndex("00:11:22:33:44:55");
+    blueToothConnectionPtr->SetMacAddress(0, "00:11:22:33:44:66");
+    blueToothConnectionPtr->SetBtCallScoDisconnPhoneIndex("00:11:22:33:44:66");
+    blueToothConnectionPtr->HfpDisConnectedEndBtCall(false);
+    sptr<CallBase> callObjectPtr = nullptr;
+    blueToothConnectionPtr->GetBtScoMacAddress(callObjectPtr);
+    sptr<CallBase> call = new IMSCall(info);
+    blueToothConnectionPtr->GetBtScoMacAddress(call);
+    blueToothConnectionPtr->GetBtScoMacAddress(btCall1);
+}
+
 /**
  * @tc.number   Telephony_CallWiredHeadSet_001
  * @tc.name     test key mute press
@@ -310,6 +339,22 @@ HWTEST_F(ZeroBranch7Test, Telephony_CallWiredHeadSet_002, Function | MediumTest 
     CallObjectManager::DeleteOneCallObject(activeCall);
     EXPECT_NE(activeCall, nullptr);
     EXPECT_EQ(ringingCall->answerType_, CallAnswerType::CALL_ANSWER_REJECT);
+}
+
+/**
+ * @tc.number   Telephony_CallBase_RejectType_001
+ * @tc.name     test reject type missed flag and answer type
+ * @tc.desc     Function test
+ */
+HWTEST_F(ZeroBranch7Test, Telephony_CallBase_RejectType_001, Function | MediumTest | Level1)
+{
+    DialParaInfo info;
+    sptr<CallBase> rejectCall = new IMSCall(info);
+    EXPECT_EQ(rejectCall->RejectCallBase(), TELEPHONY_SUCCESS);
+    EXPECT_EQ(rejectCall->GetAnswerType(), CallAnswerType::CALL_ANSWER_REJECT);
+    rejectCall->SetRejectType(RejectType::CALL_REJECT_MISSED_CALL);
+    EXPECT_EQ(rejectCall->RejectCallBase(), TELEPHONY_SUCCESS);
+    EXPECT_EQ(rejectCall->GetAnswerType(), CallAnswerType::CALL_ANSWER_MISSED);
 }
 
 static bool g_receiveUnknownEvent = false;
@@ -1018,6 +1063,179 @@ HWTEST_F(ZeroBranch7Test, Telephony_CallBase_SetMicDisabled_IsMicDisabled, Funct
     call->SetMicDisabled(false);
     EXPECT_EQ(call->IsMicDisabled(), false);
     CallObjectManager::callObjectPtrList_.clear();
+}
+
+/**
+ * @tc.number   CallSettingAbilityConnection_OnAbilityConnectDone_WithCallback_001
+ * @tc.name     test OnAbilityConnectDone with registered callback
+ * @tc.desc     Callback should be notified with true when the remote object is valid
+ */
+HWTEST_F(ZeroBranch7Test, CallSettingAbilityConnection_OnAbilityConnectDone_WithCallback_001, TestSize.Level0)
+{
+    bool callbackStatus = false;
+    bool callbackInvoked = false;
+    auto callback = [&callbackStatus, &callbackInvoked](bool status) {
+        callbackStatus = status;
+        callbackInvoked = true;
+    };
+    CallSettingAbilityConnection connection("command", callback);
+    AppExecFwk::ElementName element;
+    sptr<IRemoteObject> remoteObject = new MockRemoteObject();
+    connection.OnAbilityConnectDone(element, remoteObject, 0);
+    EXPECT_TRUE(callbackInvoked);
+    EXPECT_TRUE(callbackStatus);
+}
+
+/**
+ * @tc.number   CallSettingAbilityConnection_OnAbilityConnectDone_NullRemote_001
+ * @tc.name     test OnAbilityConnectDone with null remote object
+ * @tc.desc     Callback should not be notified when the remote object is null
+ */
+HWTEST_F(ZeroBranch7Test, CallSettingAbilityConnection_OnAbilityConnectDone_NullRemote_001, TestSize.Level0)
+{
+    bool callbackInvoked = false;
+    auto callback = [&callbackInvoked](bool) {
+        callbackInvoked = true;
+    };
+    CallSettingAbilityConnection connection("command", callback);
+    AppExecFwk::ElementName element;
+    connection.OnAbilityConnectDone(element, nullptr, 0);
+    EXPECT_FALSE(callbackInvoked);
+}
+
+/**
+ * @tc.number   CallSettingAbilityConnection_OnAbilityConnectDone_WithoutCallback_001
+ * @tc.name     test OnAbilityConnectDone without callback
+ * @tc.desc     Should handle a valid remote object when no callback is registered
+ */
+HWTEST_F(ZeroBranch7Test, CallSettingAbilityConnection_OnAbilityConnectDone_WithoutCallback_001, TestSize.Level0)
+{
+    CallSettingAbilityConnection connection("command");
+    AppExecFwk::ElementName element;
+    sptr<IRemoteObject> remoteObject = new MockRemoteObject();
+    connection.OnAbilityConnectDone(element, remoteObject, 0);
+    EXPECT_NE(remoteObject, nullptr);
+}
+
+/**
+ * @tc.number   CallSettingAbilityConnection_OnAbilityDisconnectDone_WithCallback_001
+ * @tc.name     test OnAbilityDisconnectDone with registered callback
+ * @tc.desc     Callback should be notified with false when the ability disconnects
+ */
+HWTEST_F(ZeroBranch7Test, CallSettingAbilityConnection_OnAbilityDisconnectDone_WithCallback_001, TestSize.Level0)
+{
+    bool callbackStatus = true;
+    bool callbackInvoked = false;
+    auto callback = [&callbackStatus, &callbackInvoked](bool status) {
+        callbackStatus = status;
+        callbackInvoked = true;
+    };
+    CallSettingAbilityConnection connection("command", callback);
+    AppExecFwk::ElementName element;
+    connection.OnAbilityDisconnectDone(element, 0);
+    EXPECT_TRUE(callbackInvoked);
+    EXPECT_FALSE(callbackStatus);
+}
+
+/**
+ * @tc.number   CallSettingAbilityConnection_OnAbilityDisconnectDone_WithoutCallback_001
+ * @tc.name     test OnAbilityDisconnectDone without callback
+ * @tc.desc     Should handle the disconnect event when no callback is registered
+ */
+HWTEST_F(ZeroBranch7Test, CallSettingAbilityConnection_OnAbilityDisconnectDone_WithoutCallback_001, TestSize.Level0)
+{
+    CallSettingAbilityConnection connection("command");
+    AppExecFwk::ElementName element;
+    connection.OnAbilityDisconnectDone(element, 0);
+    SUCCEED();
+}
+
+/**
+ * @tc.number   CallDialog_DialogProcessMMICodeExtension_ConnectDoneCallback_001
+ * @tc.name     test DialogProcessMMICodeExtension callback state
+ * @tc.desc     Callback should update the MMI ability connection state on connect and disconnect
+ */
+HWTEST_F(ZeroBranch7Test, CallDialog_DialogProcessMMICodeExtension_ConnectDoneCallback_001, TestSize.Level0)
+{
+    auto &client = AAFwk::ExtensionManagerClient::GetInstance();
+    client.Reset();
+    client.SetConnectResult(0);
+    auto callDialog = DelayedSingleton<CallDialog>::GetInstance();
+    ASSERT_NE(callDialog, nullptr);
+    callDialog->isAbilityConnectDoneForMmi_.store(false);
+    callDialog->DialogProcessMMICodeExtension();
+    sptr<IRemoteObject> connectObject = client.GetConnectObject();
+    ASSERT_NE(connectObject, nullptr);
+    sptr<CallSettingAbilityConnection> connection =
+        static_cast<CallSettingAbilityConnection *>(connectObject.GetRefPtr());
+    ASSERT_NE(connection, nullptr);
+    AppExecFwk::ElementName element;
+    sptr<IRemoteObject> remoteObject = new MockRemoteObject();
+    connection->OnAbilityConnectDone(element, remoteObject, 0);
+    EXPECT_TRUE(callDialog->IsAbilityConnectDoneForMmi());
+    connection->OnAbilityDisconnectDone(element, 0);
+    EXPECT_FALSE(callDialog->IsAbilityConnectDoneForMmi());
+    client.Reset();
+}
+
+/**
+ * @tc.number   CallDialog_DialogProcessMMICodeExtension_ExpiredWeakPtr_001
+ * @tc.name     test DialogProcessMMICodeExtension after dialog destroyed
+ * @tc.desc     Callback should be ignored safely when the weak pointer has expired
+ */
+HWTEST_F(ZeroBranch7Test, CallDialog_DialogProcessMMICodeExtension_ExpiredWeakPtr_001, TestSize.Level0)
+{
+    auto &client = AAFwk::ExtensionManagerClient::GetInstance();
+    client.Reset();
+    client.SetConnectResult(0);
+    auto callDialog = DelayedSingleton<CallDialog>::GetInstance();
+    ASSERT_NE(callDialog, nullptr);
+    callDialog->isAbilityConnectDoneForMmi_.store(false);
+    callDialog->DialogProcessMMICodeExtension();
+    sptr<IRemoteObject> connectObject = client.GetConnectObject();
+    ASSERT_NE(connectObject, nullptr);
+    sptr<CallSettingAbilityConnection> connection =
+        static_cast<CallSettingAbilityConnection *>(connectObject.GetRefPtr());
+    ASSERT_NE(connection, nullptr);
+    std::weak_ptr<CallDialog> dialogWeakPtr = callDialog;
+    DelayedSingleton<CallDialog>::DestroyInstance();
+    callDialog.reset();
+    ASSERT_TRUE(dialogWeakPtr.expired());
+    AppExecFwk::ElementName element;
+    sptr<IRemoteObject> remoteObject = new MockRemoteObject();
+    connection->OnAbilityConnectDone(element, remoteObject, 0);
+    SUCCEED();
+    client.Reset();
+}
+
+/**
+ * @tc.number   CallStatusCallback_SendMmiCodeResult_Cache_001
+ * @tc.name     test SendMmiCodeResult when MMI ability is not connected
+ * @tc.desc     Result should be cached while the dialog ability is connecting
+ */
+HWTEST_F(ZeroBranch7Test, CallStatusCallback_SendMmiCodeResult_Cache_001, TestSize.Level0)
+{
+    DelayedSingleton<CallDialog>::GetInstance()->isAbilityConnectDoneForMmi_.store(false);
+    auto callStatusCallback = std::make_shared<CallStatusCallback>();
+    ASSERT_NE(callStatusCallback, nullptr);
+    MmiCodeInfo mmiCodeInfo;
+    EXPECT_EQ(callStatusCallback->SendMmiCodeResult(mmiCodeInfo), TELEPHONY_SUCCESS);
+    DelayedSingleton<CallDialog>::GetInstance()->isAbilityConnectDoneForMmi_.store(false);
+}
+
+/**
+ * @tc.number   CallStatusCallback_SendMmiCodeResult_Report_001
+ * @tc.name     test SendMmiCodeResult when MMI ability is connected
+ * @tc.desc     Result should be reported asynchronously once the dialog ability is connected
+ */
+HWTEST_F(ZeroBranch7Test, CallStatusCallback_SendMmiCodeResult_Report_001, TestSize.Level0)
+{
+    DelayedSingleton<CallDialog>::GetInstance()->isAbilityConnectDoneForMmi_.store(true);
+    auto callStatusCallback = std::make_shared<CallStatusCallback>();
+    ASSERT_NE(callStatusCallback, nullptr);
+    MmiCodeInfo mmiCodeInfo;
+    EXPECT_EQ(callStatusCallback->SendMmiCodeResult(mmiCodeInfo), TELEPHONY_SUCCESS);
+    DelayedSingleton<CallDialog>::GetInstance()->isAbilityConnectDoneForMmi_.store(false);
 }
 } // namespace Telephony
 } // namespace OHOS

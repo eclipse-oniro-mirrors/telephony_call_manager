@@ -510,6 +510,10 @@ enum class CallAbilityEventId {
      */
     EVENT_LOCAL_ALERTING = 23,
     /**
+     * Indicates that local has call and using bluetooth device, then tranfer call incoming
+     */
+    EVENT_LOCAL_ALIVE_AND_TRANSFER_INCOMING = 24,
+    /**
      * Indicates that answer voip call from BT.
      */
     EVENT_ANSWER_VOIP_CALL = 255,
@@ -856,6 +860,19 @@ enum class PhoneOrWatchDial {
     WATCH_DIAL = 1,
 };
 
+/**
+ * @brief Indicates satellite call type for satellite call.
+ */
+enum class SatCallType {
+    /** Indicates satellite off. */
+    SAT_CALL_TYPE_OFF = 0,
+
+    /** Indicates the tiantong satellite call type. */
+    SAT_CALL_TYPE_TTS = 1,
+
+    /** Indicates the fengxinzi satellite call type. */
+    SAT_CALL_TYPE_FXZ = 2,
+};
 
 /**
  * @brief Indicates RTT call state.

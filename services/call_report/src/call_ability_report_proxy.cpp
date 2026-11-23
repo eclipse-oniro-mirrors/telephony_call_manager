@@ -27,6 +27,10 @@
 #include "system_ability.h"
 #include "system_ability_definition.h"
 #include "telephony_log_wrapper.h"
+#include "want.h"
+#include "common_event.h"
+#include "common_event_manager.h"
+#include "telephony_permission.h"
 #include "call_object_manager.h"
 #include "want.h"
 #include "common_event.h"
@@ -36,6 +40,8 @@
 #ifdef SUPPORT_DSOFTBUS
 #include "interoperable_communication_manager.h"
 #endif
+
+#include "call_manager_hisysevent.h"
 
 namespace OHOS {
 namespace Telephony {
@@ -220,6 +226,15 @@ int32_t CallAbilityReportProxy::ReportCallStateInfo(const CallAttributeInfo &inf
     std::string bundleInfo = "";
     CallAttributeInfo newInfo = info;
     UpdateBtCallSlotId(newInfo);
+
+#ifdef CALL_MANAGER_CALL_TRANSFER
+    auto callPtr = CallObjectManager::GetOneCallObject(info.callId);
+    if (callPtr != nullptr && callPtr->IsTransferCallAndForbidden()) {
+        TELEPHONY_LOGI("CallAbilityReportProxy::ReportCallStateInfo IsTransferCallAndForbidden");
+        return TELEPHONY_SUCCESS;
+    }
+#endif
+
     std::lock_guard<ffrt::mutex> lock(mutex_);
     std::list<sptr<ICallAbilityCallback>>::iterator it = callbackPtrList_.begin();
     for (; it != callbackPtrList_.end(); ++it) {
@@ -337,7 +352,6 @@ void CallAbilityReportProxy::SetRegMmiCodeCallbackState(bool isReg)
 {
     std::unique_lock<ffrt::mutex> lock(mutex_);
     if (isReg) {
-        isMmiCodeCallbackRegistered_ = true;
         if (cacheInfo_ != nullptr) {
             auto info = std::move(*cacheInfo_);
             cacheInfo_ = nullptr;
@@ -345,15 +359,8 @@ void CallAbilityReportProxy::SetRegMmiCodeCallbackState(bool isReg)
             ReportMmiCodeResult(info);
         }
     } else {
-        isMmiCodeCallbackRegistered_ = false;
         cacheInfo_ = nullptr;
     }
-}
- 
-bool CallAbilityReportProxy::IsMmiCodeCallbackRegistered()
-{
-    std::unique_lock<ffrt::mutex> lock(mutex_);
-    return isMmiCodeCallbackRegistered_;
 }
 
 int32_t CallAbilityReportProxy::ReportMmiCodeResult(const MmiCodeInfo &info)

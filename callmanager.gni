@@ -15,11 +15,12 @@ declare_args() {
   call_manager_feature_hfp_async_enable = false
   call_manager_feature_not_support_multicall = false
   call_manager_feature_support_dsoftbus = true
-  call_manager_feature_support_rtt = false
   call_manager_feature_support_hearing_aid = true
+  call_manager_feature_support_rtt = false
   call_manager_sos_no_ringback_tone = false
   call_manager_watch_call_blocking = false
   call_manager_thermal_protection = false
+  call_manager_call_transfer = true
 }
 
 call_manager_path = "//base/telephony/call_manager"
@@ -139,12 +140,12 @@ call_manager_sources = [
   "${call_manager_path}/services/video/src/video_control_manager.cpp",
   "${call_manager_path}/utils/src/call_ability_connection.cpp",
   "${call_manager_path}/utils/src/call_dialog.cpp",
+  "${call_manager_path}/utils/src/dialog_ability_connection.cpp",
   "${call_manager_path}/utils/src/call_manager_config.cpp",
   "${call_manager_path}/utils/src/call_manager_utils.cpp",
   "${call_manager_path}/utils/src/call_number_utils.cpp",
   "${call_manager_path}/utils/src/challenge_token_manager.cpp",
   "${call_manager_path}/utils/src/call_setting_ability_connection.cpp",
-  "${call_manager_path}/utils/src/incoming_flash_reminder.cpp",
   "${call_manager_path}/utils/src/motion_recognition.cpp",
   "${call_manager_path}/utils/src/number_identity_data_base_helper.cpp",
   "${call_manager_path}/utils/src/screen_sensor_plugin.cpp",
@@ -229,6 +230,7 @@ call_manager_external_deps += [
   "ability_runtime:extension_manager",
   "access_token:libaccesstoken_sdk",
   "access_token:libprivacy_sdk",
+  "accessibility:accessibilityconfig",
   "audio_framework:audio_capturer",
   "audio_framework:audio_client",
   "audio_framework:audio_foundation",
@@ -271,6 +273,7 @@ if (defined(global_parts_info) &&
 if (defined(global_parts_info) &&
     defined(global_parts_info.telephony_sms_mms) &&
     global_parts_info.telephony_sms_mms) {
+  call_manager_external_deps += [ "sms_mms:tel_sms_mms_api" ]
   call_manager_defines += [ "ABILITY_SMS_SUPPORT" ]
 }
 
@@ -332,15 +335,23 @@ if (defined(global_parts_info) &&
 }
 
 if (defined(global_parts_info) &&
-    defined(global_parts_info.theme_screenlock_mgr) &&
-    global_parts_info.theme_screenlock_mgr) {
-  call_manager_defines += [ "ABILITY_SCREENLOCKMGR_SUPPORT" ]
+    defined(global_parts_info.multimedia_camera_framework) &&
+    global_parts_info.multimedia_camera_framework) {
+    call_manager_external_deps += [ "camera_framework:camera_framework" ]
 }
 
 if (defined(global_parts_info) &&
-    defined(global_parts_info.multimedia_camera_framework) &&
-    global_parts_info.multimedia_camera_framework) {
+    defined(global_parts_info.customization_config_policy) &&
+    global_parts_info.customization_config_policy) {
+  call_manager_external_deps += [ "config_policy:configpolicy_util" ]
+  call_manager_defines += [ "CONFIG_POLICY_ENABLE" ]
 }
+
+if (defined(global_parts_info) &&
+    defined(global_parts_info.hiviewdfx_api_metrics)) {
+      call_manager_defines += [ "API_METRICS_SUPPORT" ]
+}
+
 
 if (call_manager_feature_hfp_async_enable) {
   print("Support hfp async enable.")
@@ -382,4 +393,12 @@ if (call_manager_watch_call_blocking) {
 if (call_manager_thermal_protection) {
   print("callmanager thermal protection")
   call_manager_defines += [ "CALL_MANAGER_THERMAL_PROTECTION" ]
+}
+
+if (call_manager_call_transfer) {
+  print("callmanager call transfer")
+  call_manager_defines += [ "CALL_MANAGER_CALL_TRANSFER" ]
+  call_manager_sources += [
+    "${call_manager_path}/services/call_report/src/transfer_control_callback_proxy.cpp",
+  ]
 }

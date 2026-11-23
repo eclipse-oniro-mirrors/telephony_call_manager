@@ -42,6 +42,7 @@ static constexpr const char *OBSERVER_OFF_JS_PERMISSION_ERROR_STRING =
     "BusinessError 201: Permission denied. An attempt was made to Off forbidden by permission: "
     "ohos.permission.SET_TELEPHONY_STATE.";
 int32_t NapiCallManager::registerStatus_ = TELEPHONY_ERROR;
+
 constexpr int32_t INVALID_ACCOUNT_ID = -1;
 constexpr int32_t MAX_ACCOUNT_ID = 1;
 
@@ -67,6 +68,7 @@ napi_value NapiCallManager::DeclareCallBasisInterface(napi_env env, napi_value e
         DECLARE_NAPI_WRITABLE_FUNCTION("dial", Dial),
         DECLARE_NAPI_WRITABLE_FUNCTION("dialCall", DialCall),
         DECLARE_NAPI_WRITABLE_FUNCTION("makeCall", MakeCall),
+        DECLARE_NAPI_WRITABLE_FUNCTION("makeDirectCall", MakeDirectCall),
         DECLARE_NAPI_WRITABLE_FUNCTION("makeCallWithToken", MakeCallWithToken),
         DECLARE_NAPI_WRITABLE_FUNCTION("answer", AnswerCall),
         DECLARE_NAPI_WRITABLE_FUNCTION("reject", RejectCall),
@@ -1239,6 +1241,24 @@ napi_value NapiCallManager::MakeCall(napi_env env, napi_callback_info info)
         napi_create_reference(env, argv[ARRAY_INDEX_SECOND], DATA_LENGTH_ONE, &(asyncContext->callbackRef));
     }
     return HandleAsyncWork(env, asyncContext.release(), "MakeCall", NativeMakeCall, NativeVoidCallBackWithErrorCode);
+}
+
+napi_value NapiCallManager::MakeDirectCall(napi_env env, napi_callback_info info)
+{
+    GET_PARAMS(env, info, VALUE_MAXIMUM_LIMIT);
+    if (!MatchOneStringParameter(env, argv, argc)) {
+        TELEPHONY_LOGE("NapiCallManager::MakeDirectCall MatchOneStringParameter failed.");
+        NapiUtil::ThrowParameterError(env);
+        return nullptr;
+    }
+    auto asyncContext = std::make_unique<AsyncContext>();
+    napi_get_value_string_utf8(
+        env, argv[ARRAY_INDEX_FIRST], asyncContext->number, PHONE_NUMBER_MAXIMUM_LIMIT, &(asyncContext->numberLen));
+    if (argc == TWO_VALUE_LIMIT) {
+        napi_create_reference(env, argv[ARRAY_INDEX_SECOND], DATA_LENGTH_ONE, &(asyncContext->callbackRef));
+    }
+    return HandleAsyncWork(
+        env, asyncContext.release(), "MakeDirectCall", NativeMakeDirectCall, NativeVoidCallBackWithErrorCode);
 }
 
 napi_value NapiCallManager::MakeCallWithToken(napi_env env, napi_callback_info info)
@@ -4195,6 +4215,25 @@ void NapiCallManager::NativeMakeCall(napi_env env, void *data)
     }
 }
 
+void NapiCallManager::NativeMakeDirectCall(napi_env env, void *data)
+{
+    if (data == nullptr) {
+        TELEPHONY_LOGE("NapiCallManager::NativeMakeDirectCall data is nullptr");
+        NapiUtil::ThrowParameterError(env);
+        return;
+    }
+    auto asyncContext = (AsyncContext *)data;
+    asyncContext->eventId = CALL_MANAGER_DIRECT_CALL;
+    std::string phoneNumber(asyncContext->number, asyncContext->numberLen);
+    asyncContext->errorCode =
+        DelayedSingleton<CallManagerClient>::GetInstance()->MakeDirectCall(phoneNumber);
+    if (asyncContext->errorCode == TELEPHONY_SUCCESS) {
+        asyncContext->resolved = TELEPHONY_SUCCESS;
+    } else if (asyncContext->errorCode == TELEPHONY_ERR_NO_SIM_CARD) {
+        asyncContext->errorCode = TELEPHONY_ERR_NETWORK_NOT_IN_SERVICE;
+    }
+}
+
 void NapiCallManager::NativeMakeCallWithToken(napi_env env, void *data)
 {
     if (data == nullptr) {
@@ -5687,21 +5726,24 @@ void NapiCallManager::NativeGetCallTransferByNumber(napi_env env, void *data)
     asyncContext->errorCode = DelayedSingleton<NapiCallAbilityCallback>::GetInstance()->RegisterGetTransferCallback(
         infoListener, asyncContext->type);
     if (asyncContext->errorCode != TELEPHONY_SUCCESS) {
-        TELEPHONY_LOGE("RegisterGetTransferCallback failed!");
+        TELEPHONY_LOGE("NativeGetCallTransferByNumber RegisterGetTransferCallback failed!");
         return;
     }
     CallTransferType type = static_cast<CallTransferType>(asyncContext->type);
     std::string number(asyncContext->number, asyncContext->numberLen);
     auto callManagerClient = DelayedSingleton<CallManagerClient>::GetInstance();
     if (callManagerClient == nullptr) {
-        TELEPHONY_LOGE("callManagerClient is nullptr!");
+        asyncContext->eventId = CALL_MANAGER_GET_CALL_TRANSFER_STATE_BY_NUMBER;
+        DelayedSingleton<NapiCallAbilityCallback>::GetInstance()->UnRegisterGetTransferCallback();
+        TELEPHONY_LOGE("NativeGetCallTransferByNumber callManagerClient is nullptr!");
+        NapiUtil::ThrowParameterError(env);
         return;
     }
     asyncContext->errorCode = callManagerClient->GetCallTransferInfo(number, type);
     if (asyncContext->errorCode != TELEPHONY_SUCCESS) {
-        asyncContext->eventId = CALL_MANAGER_GET_CALL_TRANSFER;
+        asyncContext->eventId = CALL_MANAGER_GET_CALL_TRANSFER_STATE_BY_NUMBER;
         DelayedSingleton<NapiCallAbilityCallback>::GetInstance()->UnRegisterGetTransferCallback();
-        TELEPHONY_LOGE("GetCallTransferInfo failed!");
+        TELEPHONY_LOGE("NativeGetCallTransferByNumber GetCallTransferInfo failed!");
         return;
     }
     asyncContext->resolved = TELEPHONY_SUCCESS;

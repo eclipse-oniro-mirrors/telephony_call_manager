@@ -57,6 +57,7 @@ constexpr const char *CALL_CONTENT_TYPE = "content_type";
 constexpr const char *CALL_PHONE = "phone";
 constexpr const char *CALL_SLOT_ID = "slot_id";
 constexpr const char *CALL_FEATURES = "features";
+constexpr const char *CALL_TYPE_SATELLITE = "hw_is_satellite";
 constexpr const char *CALL_MARK_TYPE = "mark_type";
 constexpr const char *CALL_MARK_CONTENT = "mark_content";
 constexpr const char *CALL_IS_CLOUD_MARK = "is_cloud_mark";
@@ -71,6 +72,12 @@ constexpr const char *CALL_IS_CNAP = "is_cnap";
 constexpr const char *PERSONAL_RINGTONE = "personal_ringtone";
 constexpr const char *PERSONAL_NOTIFICATION_RINGTONE = "personal_notification_ringtone";
 constexpr const char *CALL_USE_NEWCALLBOX = "new_calling";
+
+#ifdef CALL_MANAGER_CALL_TRANSFER
+constexpr const char *CALL_DEVICE_NAME = "call_device_name";
+constexpr const char *CALL_DEVICE_ID = "call_device_id";
+#endif
+
 constexpr const char *PHONE_INDEX = "phone_index";
 constexpr const char *DEVICE_NAME = "device_name";
 
