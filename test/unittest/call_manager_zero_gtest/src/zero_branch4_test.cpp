@@ -824,8 +824,6 @@ HWTEST_F(ZeroBranch3Test, Telephony_CallManagerHisysevent_001, TestSize.Level0)
     callManagerHisysevent->WriteIncomingCallBehaviorEvent(0, 1, 0);
     callManagerHisysevent->WriteIncomingCallBehaviorEvent(0, 1, 1);
     callManagerHisysevent->WriteIncomingCallBehaviorEvent(0, 0, 0);
-    OHOS::system::SetParameter(TEL_EMC_RESCUE_MODE_STATUS, IN_EMC_RESCUE_MODE);
-    callManagerHisysevent->WriteIncomingCallBehaviorEvent(0, 0, 0);
     callManagerHisysevent->WriteIncomingCallBehaviorEvent(0, -1, -1);
     callManagerHisysevent->WriteIncomingCallFaultEvent(0, 0, 0, static_cast<int32_t>(TELEPHONY_ERR_MEMCPY_FAIL), desc);
     auto errCode = static_cast<int32_t>(TELEPHONY_ERR_VCARD_FILE_INVALID) + STEP_1;
@@ -944,6 +942,8 @@ HWTEST_F(ZeroBranch3Test, Telephony_CallManagerHisysevent_003, TestSize.Level0)
     callManagerHisysevent->WriteVoipCallStatisticalEvent(call1->GetCallID(), "statisticalField");
     std::string bundleName = voipCall->GetVoipBundleName();
     callManagerHisysevent->GetAppIndexByBundleName(bundleName, voipCall->GetVoipUid(), appIndex);
+    OHOS::system::SetParameter(TEL_EMC_RESCUE_MODE_STATUS, IN_EMC_RESCUE_MODE);
+    callManagerHisysevent->WriteIncomingCallBehaviorEvent(0, 0, 0);
     EXPECT_NE(appIndex, -1);
 }
 /**

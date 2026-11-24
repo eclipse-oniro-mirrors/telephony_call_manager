@@ -1083,8 +1083,6 @@ HWTEST_F(ZeroBranch4Test, Telephony_CallControlManager_007, Function | MediumTes
     EXPECT_NE(callControlManager->GetCallState(), static_cast<int32_t>(CallStateToApp::CALL_STATE_UNKNOWN));
     DialParaInfo info;
     sptr<CallBase> call = new CSCall(info);
-    std::string tempStatus = std::to_string(1);
-    SetParameter(TEL_EMC_RESCUE_MODE_STATUS, tempStatus.c_str());
     CallObjectManager::AddOneCallObject(call);
     callControlManager->VoIPCallState_ = CallStateToApp::CALL_STATE_UNKNOWN;
     EXPECT_NE(callControlManager->GetCallState(), static_cast<int32_t>(CallStateToApp::CALL_STATE_UNKNOWN));
@@ -1118,8 +1116,6 @@ HWTEST_F(ZeroBranch4Test, Telephony_CallControlManager_007, Function | MediumTes
     EXPECT_EQ(callControlManager->AnswerCall(0, static_cast<int32_t>(VideoStateType::TYPE_VOICE)), TELEPHONY_SUCCESS);
     call->SetTelCallState(TelCallState::CALL_STATUS_ACTIVE);
     EXPECT_NE(callControlManager->SetMuted(false), CALL_ERR_AUDIO_SETTING_MUTE_FAILED);
-    tempStatus = std::to_string(0);
-    SetParameter(TEL_EMC_RESCUE_MODE_STATUS, tempStatus.c_str());
 }
 
 /**

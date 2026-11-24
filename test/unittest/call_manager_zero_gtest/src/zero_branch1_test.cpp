@@ -1123,7 +1123,7 @@ HWTEST_F(ZeroBranch2Test, Telephony_CallPolicy_007, Function | MediumTest | Leve
     int32_t res = callPolicy.HasNormalCall(isEcc, slotId, CallType::TYPE_IMS);
     ASSERT_NE(res, TELEPHONY_SUCCESS);
     std::string cellularMode = std::to_string(CELLULAR_MODE);
-    SetParameter(TEL_EMC_RESCUE_MODE_STATUS, cellularMode.c_str()); 
+    SetParameter(TEL_EMC_RESCUE_MODE_STATUS, cellularMode.c_str());
 }
 
 /**
