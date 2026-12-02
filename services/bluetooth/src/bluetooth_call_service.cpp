@@ -29,6 +29,7 @@
 namespace OHOS {
 namespace Telephony {
 const uint64_t DELAY_STOP_PLAY_TIME = 3000000;
+const std::string VOIP_CALL_NUMBER = "00000000000";
 BluetoothCallService::BluetoothCallService()
     : callControlManagerPtr_(DelayedSingleton<CallControlManager>::GetInstance()),
     sendDtmfState_(false), sendDtmfCallId_(ERR_ID)
@@ -64,8 +65,11 @@ int32_t BluetoothCallService::AnswerCall()
         videoState = static_cast<VideoStateType>(call->GetOriginalCallType());
     }
     if (callControlManagerPtr_ != nullptr) {
-        if (DelayedSingleton<CallSuperPrivacyControlManager>::GetInstance()->
-            GetCurrentIsSuperPrivacyMode()) {
+        auto callSuperPrivacyControlManager = DelayedSingleton<CallSuperPrivacyControlManager>::GetInstance();
+        if (callSuperPrivacyControlManager == nullptr) {
+            return TELEPHONY_ERR_LOCAL_PTR_NULL;
+        }
+        if (!callSuperPrivacyControlManager->CanCallWithSuperPrivacyPolicy()) {
             DelayedSingleton<AudioControlManager>::GetInstance()->PlayWaitingTone();
             ffrt::submit_h([]() {
                 DelayedSingleton<AudioControlManager>::GetInstance()->StopWaitingTone();
@@ -160,51 +164,54 @@ int32_t BluetoothCallService::GetCallState()
     if (IsVoipCallExist() && numActive == 0) {
         GetVoipCallState(numActive, callState, number);
     }
+    if (number == "") {
+        number = VOIP_CALL_NUMBER;
+    }
     return DelayedSingleton<BluetoothCallManager>::GetInstance()->
         SendBtCallState(numActive, numHeld, callState, number);
 }
 
 std::vector<int32_t> BluetoothCallService::getCallInfoNum(int32_t &callState, std::string &number)
 {
-    int32_t numActive = GetCallNum(TelCallState::CALL_STATUS_ACTIVE, true);
-    int32_t numHeld = GetCallNum(TelCallState::CALL_STATUS_HOLDING, true);
-    int32_t numDial = GetCallNum(TelCallState::CALL_STATUS_DIALING, true);
-    int32_t numAlert = GetCallNum(TelCallState::CALL_STATUS_ALERTING, true);
-    int32_t numIncoming = GetCallNum(TelCallState::CALL_STATUS_INCOMING, true);
-    int32_t numWait = GetCallNum(TelCallState::CALL_STATUS_WAITING, true);
-    int32_t numDisconnected = GetCallNum(TelCallState::CALL_STATUS_DISCONNECTED, true);
-    int32_t numDisconnecting = GetCallNum(TelCallState::CALL_STATUS_DISCONNECTING, true);
+    int32_t numActive = GetCallCountForRemoteControl(TelCallState::CALL_STATUS_ACTIVE);
+    int32_t numHeld = GetCallCountForRemoteControl(TelCallState::CALL_STATUS_HOLDING);
+    int32_t numDial = GetCallCountForRemoteControl(TelCallState::CALL_STATUS_DIALING);
+    int32_t numAlert = GetCallCountForRemoteControl(TelCallState::CALL_STATUS_ALERTING);
+    int32_t numIncoming = GetCallCountForRemoteControl(TelCallState::CALL_STATUS_INCOMING);
+    int32_t numWait = GetCallCountForRemoteControl(TelCallState::CALL_STATUS_WAITING);
+    int32_t numDisconnected = GetCallCountForRemoteControl(TelCallState::CALL_STATUS_DISCONNECTED);
+    int32_t numDisconnecting = GetCallCountForRemoteControl(TelCallState::CALL_STATUS_DISCONNECTING);
     if (numHeld > 0) {
         callState = static_cast<int32_t>(TelCallState::CALL_STATUS_IDLE);
-        number = GetCallNumber(TelCallState::CALL_STATUS_HOLDING, true);
+        number = GetPhoneNumber(TelCallState::CALL_STATUS_HOLDING);
     }
     if (numActive > 0) {
         callState = static_cast<int32_t>(TelCallState::CALL_STATUS_IDLE);
-        number = GetCallNumber(TelCallState::CALL_STATUS_ACTIVE, true);
+        number = GetPhoneNumber(TelCallState::CALL_STATUS_ACTIVE);
     }
     if (numDial > 0) {
         callState = static_cast<int32_t>(TelCallState::CALL_STATUS_DIALING);
-        number = GetCallNumber(TelCallState::CALL_STATUS_DIALING, true);
+        number = GetPhoneNumber(TelCallState::CALL_STATUS_DIALING);
     }
     if (numAlert > 0) {
         callState = static_cast<int32_t>(TelCallState::CALL_STATUS_ALERTING);
-        number = GetCallNumber(TelCallState::CALL_STATUS_ALERTING, true);
+        number = GetPhoneNumber(TelCallState::CALL_STATUS_ALERTING);
     }
     if (numIncoming > 0) {
         callState = static_cast<int32_t>(TelCallState::CALL_STATUS_INCOMING);
-        number = GetCallNumber(TelCallState::CALL_STATUS_INCOMING, true);
+        number =GetPhoneNumber(TelCallState::CALL_STATUS_INCOMING);
     }
     if (numWait > 0) {
         callState = static_cast<int32_t>(TelCallState::CALL_STATUS_INCOMING);
-        number = GetCallNumber(TelCallState::CALL_STATUS_WAITING, true);
+        number = GetPhoneNumber(TelCallState::CALL_STATUS_WAITING);
     }
     if (numDisconnected > 0) {
         callState = static_cast<int32_t>(TelCallState::CALL_STATUS_IDLE);
-        number = GetCallNumber(TelCallState::CALL_STATUS_DISCONNECTED, true);
+        number = GetPhoneNumber(TelCallState::CALL_STATUS_DISCONNECTED);
     }
     if (numDisconnecting > 0) {
         callState = static_cast<int32_t>(TelCallState::CALL_STATUS_DISCONNECTED);
-        number = GetCallNumber(TelCallState::CALL_STATUS_DISCONNECTING, true);
+        number = GetPhoneNumber(TelCallState::CALL_STATUS_DISCONNECTING);
     }
     return {numActive, numHeld};
 }
@@ -238,6 +245,31 @@ void BluetoothCallService::GetVoipCallState(int32_t &numActive, int32_t &callSta
         numActive = 1;
     }
     TELEPHONY_LOGI("GetVoipCallState finish,callState:%{public}d, numActive:%{public}d", callState, numActive);
+}
+
+int32_t BluetoothCallService::GetVoipCallState()
+{
+    TELEPHONY_LOGI("BluetoothCallService::GetVoipCallState start");
+    if (IsCallExist(CallType::TYPE_VOIP, TelCallState::CALL_STATUS_INCOMING)) {
+        return static_cast<int32_t>(TelCallState::CALL_STATUS_INCOMING);
+    }
+    if (IsCallExist(CallType::TYPE_VOIP, TelCallState::CALL_STATUS_ACTIVE)) {
+        return static_cast<int32_t>(TelCallState::CALL_STATUS_ACTIVE);
+    }
+    if (IsCallExist(CallType::TYPE_VOIP, TelCallState::CALL_STATUS_ANSWERED)) {
+        return static_cast<int32_t>(TelCallState::CALL_STATUS_ANSWERED);
+    }
+    if (IsCallExist(CallType::TYPE_VOIP, TelCallState::CALL_STATUS_DIALING)) {
+        return static_cast<int32_t>(TelCallState::CALL_STATUS_DIALING);
+    }
+    if (IsCallExist(CallType::TYPE_VOIP, TelCallState::CALL_STATUS_DISCONNECTING)) {
+        return static_cast<int32_t>(TelCallState::CALL_STATUS_DISCONNECTING);
+    }
+    if (IsCallExist(CallType::TYPE_VOIP, TelCallState::CALL_STATUS_DISCONNECTED)) {
+        return static_cast<int32_t>(TelCallState::CALL_STATUS_DISCONNECTED);
+    }
+    TELEPHONY_LOGI("BluetoothCallService::GetVoipCallState no voip call exists");
+    return static_cast<int32_t>(TelCallState::CALL_STATUS_UNKNOWN);
 }
 
 int32_t BluetoothCallService::HoldCall()

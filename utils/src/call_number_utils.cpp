@@ -168,13 +168,8 @@ int32_t CallNumberUtils::IsCarrierVtConfig(const int32_t slotId, bool &enabled)
 
 bool CallNumberUtils::IsValidSlotId(int32_t slotId) const
 {
-    if (SIM_SLOT_COUNT == HAS_A_SLOT) {
-        return slotId == SIM_SLOT_0;
-    }
-    if (SIM_SLOT_COUNT == HAS_TWO_SLOT) {
-        if (slotId == SIM_SLOT_0 || slotId == SIM_SLOT_1) {
-            return true;
-        }
+    if ((slotId >= DEFAULT_SIM_SLOT_ID) && (slotId < SIM_SLOT_COUNT_MD)) {
+        return true;
     }
     return false;
 }
@@ -323,10 +318,6 @@ void CallNumberUtils::NumberLocationUpdate(const sptr<CallBase> &callObjectPtr)
 
 void CallNumberUtils::YellowPageAndMarkUpdate(const sptr<CallBase> &callObjectPtr)
 {
-    if (CallManagerUtils::GetSystemParameter("const.global.region", "CN") != "CN") {
-        TELEPHONY_LOGI("not the chinese version, no need to query markinfo.");
-        return;
-    }
     CallAttributeInfo info;
     callObjectPtr->GetCallAttributeInfo(info);
     TELEPHONY_LOGI("YellowPageAndMarkUpdate, callId[%{public}d]", info.callId);
@@ -385,7 +376,7 @@ int32_t CallNumberUtils::QueryYellowPageAndMarkInfo(NumberMarkInfo &numberMarkIn
 
 bool CallNumberUtils::GetAccountIdByNumber(const std::u16string &inputNumber, int32_t& slotId)
 {
-    for (int32_t i = 0; i < SIM_SLOT_COUNT; i++) {
+    for (int32_t i = 0; i < SIM_SLOT_COUNT_MD; i++) {
         std::u16string showNumber;
         DelayedRefSingleton<CoreServiceClient>::GetInstance().GetShowNumber(i, showNumber);
         if (IsSamePhoneNumber(showNumber, inputNumber)) {

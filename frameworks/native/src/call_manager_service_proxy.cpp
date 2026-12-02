@@ -21,6 +21,7 @@
 
 namespace OHOS {
 namespace Telephony {
+const int32_t MAX_CONTACT_NAME_LEN = 255;
 CallManagerServiceProxy::CallManagerServiceProxy(const sptr<IRemoteObject> &impl)
     : IRemoteProxy<ICallManagerService>(impl)
 {}
@@ -88,6 +89,7 @@ int32_t CallManagerServiceProxy::DialCall(std::u16string number, AppExecFwk::Pac
     dataParcel.WriteInt32(extras.GetIntValue("dialType"));
     dataParcel.WriteInt32(extras.GetIntValue("callType"));
     dataParcel.WriteBool(extras.GetBooleanValue("isRTT", false));
+    dataParcel.WriteInt32(extras.GetIntValue("phoneIndex"));
     dataParcel.WriteString(extras.GetStringValue("extraParams"));
     dataParcel.WriteBool(extras.GetBooleanValue("btSlotIdUnknown", false));
     TELEPHONY_LOGI("DialCall isRTT: %{public}d", extras.GetBooleanValue("isRTT"));
@@ -116,6 +118,27 @@ int32_t CallManagerServiceProxy::MakeCall(std::string number)
     int32_t error = SendRequest(INTERFACE_MAKE_CALL, dataParcel, replyParcel);
     if (error != TELEPHONY_SUCCESS) {
         TELEPHONY_LOGE("function MakeCall call failed! errCode:%{public}d", error);
+        return TELEPHONY_ERR_IPC_CONNECT_STUB_FAIL;
+    }
+    return replyParcel.ReadInt32();
+}
+
+int32_t CallManagerServiceProxy::MakeDirectCall(std::string number)
+{
+    MessageParcel dataParcel;
+    if (!dataParcel.WriteInterfaceToken(CallManagerServiceProxy::GetDescriptor())) {
+        TELEPHONY_LOGE("write descriptor fail");
+        return TELEPHONY_ERR_WRITE_DESCRIPTOR_TOKEN_FAIL;
+    }
+    if (number.empty()) {
+        TELEPHONY_LOGE("number is empty");
+        return TELEPHONY_ERR_ARGUMENT_INVALID;
+    }
+    dataParcel.WriteString(number);
+    MessageParcel replyParcel;
+    int32_t error = SendRequest(INTERFACE_MAKE_DIRECT_CALL, dataParcel, replyParcel);
+    if (error != TELEPHONY_SUCCESS) {
+        TELEPHONY_LOGE("function MakeDirectCall call failed! errCode:%{public}d", error);
         return TELEPHONY_ERR_IPC_CONNECT_STUB_FAIL;
     }
     return replyParcel.ReadInt32();
@@ -1316,6 +1339,11 @@ int32_t CallManagerServiceProxy::GetVoIPCallInfo(int32_t &callId, int32_t &state
     return replyParcel.ReadInt32();
 }
 
+int32_t CallManagerServiceProxy::GetVoipCallState()
+{
+    return SendRequest(INTERFACE_GET_VOIP_STATE);
+}
+
 sptr<IRemoteObject> CallManagerServiceProxy::GetProxyObjectPtr(CallManagerProxyType proxyType)
 {
     MessageParcel dataParcel;
@@ -1331,6 +1359,23 @@ sptr<IRemoteObject> CallManagerServiceProxy::GetProxyObjectPtr(CallManagerProxyT
         return nullptr;
     }
     return replyParcel.ReadRemoteObject();
+}
+
+int32_t CallManagerServiceProxy::SetRegMmiCodeCallbackState(bool isReg)
+{
+    MessageParcel dataParcel;
+    if (!dataParcel.WriteInterfaceToken(CallManagerServiceProxy::GetDescriptor())) {
+        TELEPHONY_LOGE("write descriptor fail");
+        return TELEPHONY_ERR_WRITE_DESCRIPTOR_TOKEN_FAIL;
+    }
+    dataParcel.WriteBool(isReg);
+    MessageParcel replyParcel;
+    int32_t error = SendRequest(INTERFACE_SET_REG_MMI_CODE_CALLBACK_STATE, dataParcel, replyParcel);
+    if (error != TELEPHONY_SUCCESS) {
+        TELEPHONY_LOGE("function SetRegMmiCodeCallbackState failed! errCode:%{public}d", error);
+        return TELEPHONY_ERR_IPC_CONNECT_STUB_FAIL;
+    }
+    return replyParcel.ReadInt32();
 }
 
 int32_t CallManagerServiceProxy::ReportAudioDeviceInfo()
@@ -1436,13 +1481,15 @@ int32_t CallManagerServiceProxy::PreloadCallUi(bool enable)
     return replyParcel.ReadInt32();
 }
 
-sptr<ICallStatusCallback> CallManagerServiceProxy::RegisterBluetoothCallManagerCallbackPtr(std::string &macAddress)
+sptr<ICallStatusCallback> CallManagerServiceProxy::RegisterBluetoothCallManagerCallbackPtr(int32_t phoneIndex,
+    std::string &macAddress)
 {
     MessageParcel dataParcel;
     if (!dataParcel.WriteInterfaceToken(CallManagerServiceProxy::GetDescriptor())) {
         TELEPHONY_LOGE("write descriptor fail");
         return nullptr;
     }
+    dataParcel.WriteInt32(phoneIndex);
     dataParcel.WriteString(macAddress);
     MessageParcel replyParcel;
     int32_t error = SendRequest(INTERFACE_BLUETOOTH_REGISTER_CALLBACKPTR, dataParcel, replyParcel);
@@ -1637,6 +1684,22 @@ int32_t CallManagerServiceProxy::RejectCall()
     return replyParcel.ReadInt32();
 }
 
+int32_t CallManagerServiceProxy::RejectCall(RejectType rejectType)
+{
+    MessageParcel dataParcel;
+    if (!dataParcel.WriteInterfaceToken(CallManagerServiceProxy::GetDescriptor())) {
+        TELEPHONY_LOGE("write descriptor fail");
+        return TELEPHONY_ERR_WRITE_DESCRIPTOR_TOKEN_FAIL;
+    }
+    dataParcel.WriteInt32(static_cast<int32_t>(rejectType));
+    MessageParcel replyParcel;
+    int32_t error = SendRequest(INTERFACE_REJECT_CALL_WITH_TYPE, dataParcel, replyParcel);
+    if (error != TELEPHONY_SUCCESS) {
+        return TELEPHONY_ERR_IPC_CONNECT_STUB_FAIL;
+    }
+    return replyParcel.ReadInt32();
+}
+
 int32_t CallManagerServiceProxy::HangUpCall()
 {
     MessageParcel dataParcel;
@@ -1674,6 +1737,59 @@ int32_t CallManagerServiceProxy::GetCallTransferInfo(const std::string number, C
     }
     return replyParcel.ReadInt32();
 }
+
+#ifdef CALL_MANAGER_CALL_TRANSFER
+int32_t CallManagerServiceProxy::RegisterTransferController(const sptr<ITransferControlCallback> callback)
+{
+    TELEPHONY_LOGI("CallManagerServiceProxy::RegisterTransferController");
+    if (callback == nullptr) {
+        TELEPHONY_LOGE("CallManagerServiceProxy::RegisterTransferController callback is nullptr");
+        return TELEPHONY_ERR_ARGUMENT_INVALID;
+    }
+
+    MessageParcel dataParcel;
+    if (!dataParcel.WriteInterfaceToken(CallManagerServiceProxy::GetDescriptor())) {
+        TELEPHONY_LOGE("CallManagerServiceProxy::RegisterTransferController write descriptor fail");
+        return TELEPHONY_ERR_WRITE_DESCRIPTOR_TOKEN_FAIL;
+    }
+
+    dataParcel.WriteRemoteObject(callback->AsObject());
+    MessageParcel replyParcel;
+    int32_t error = SendRequest(INTERFACE_REGISTER_TRANSFER_CONTROLLER, dataParcel, replyParcel);
+    if (error != TELEPHONY_SUCCESS) {
+        TELEPHONY_LOGE("CallManagerServiceProxy::RegisterTransferController error:%{public}d", error);
+        return TELEPHONY_ERR_IPC_CONNECT_STUB_FAIL;
+    }
+
+    return replyParcel.ReadInt32();
+}
+
+int32_t CallManagerServiceProxy::UnRegisterTransferController()
+{
+    TELEPHONY_LOGI("CallManagerServiceProxy::UnRegisterTransferController");
+    return SendRequest(INTERFACE_UNREGISTER_TRANSFER_CONTROLLER);
+}
+
+int32_t CallManagerServiceProxy::NotifyTransferCallContact(const std::string &contactName)
+{
+    MessageParcel dataParcel;
+    if (!dataParcel.WriteInterfaceToken(CallManagerServiceProxy::GetDescriptor())) {
+        TELEPHONY_LOGE("WriteInterfaceToken failed");
+        return TELEPHONY_ERR_WRITE_DESCRIPTOR_TOKEN_FAIL;
+    }
+    if (contactName.empty() || contactName.length() > MAX_CONTACT_NAME_LEN) {
+        return TELEPHONY_ERR_ARGUMENT_INVALID;
+    }
+    dataParcel.WriteString(contactName);
+    MessageParcel replyParcel;
+    int32_t error = SendRequest(INTERFACE_NOTIFY_TRANSFER_CALL_CONTACT, dataParcel, replyParcel);
+    if (error != TELEPHONY_SUCCESS) {
+        TELEPHONY_LOGE("NotifyTransferCallContact error:%{public}d", error);
+        return TELEPHONY_ERR_IPC_CONNECT_STUB_FAIL;
+    }
+    return replyParcel.ReadInt32();
+}
+#endif
 
 bool CallManagerServiceProxy::CheckCallRecordingPermission(const std::string& cellularRecordPhoneNum,
     const std::string& cellularRecordToken)

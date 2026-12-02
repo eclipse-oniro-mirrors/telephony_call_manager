@@ -22,6 +22,7 @@
 #include "audio_scene_processor.h"
 #include "call_state_listener_base.h"
 #include "ffrt.h"
+#include <condition_variable>
 #include "ring.h"
 #include "singleton.h"
 #include "sound.h"
@@ -85,7 +86,7 @@ public:
     void StopVibrator();
     bool IsSoundPlaying();
     bool StopSoundtone();
-    bool PlaySoundtone();
+    bool PlaySoundtone(const sptr<CallBase> &callObjectPtr);
     void PlayCallEndedTone();
     void HandleNotNormalRingerMode();
     bool IsDistributeCallSinkStatus();
@@ -97,6 +98,8 @@ public:
     bool StopForNoRing();
     bool NeedPlayVideoRing(ContactInfo &contactInfo, sptr<CallBase> &callObjectPtr);
     bool IsSystemVideoRing(sptr<CallBase> &callObjectPtr);
+    static bool SetRemoteControlEnable(bool isRemoteControlEnable);
+    static bool GetRemoteControlEnable();
 #ifdef CALL_MANAGER_SOS_NO_RINGBACK_TONE
     bool IsSosNoRingbackToneEnable();
 #endif
@@ -108,7 +111,7 @@ public:
 private:
     RingState ringState_ = RingState::STOPPED;
     void HandleNextState(sptr<CallBase> &callObjectPtr, TelCallState nextState);
-    void ApplyFocusForBlueToothCall(TelCallState nextState);
+    void ApplyFocusForBlueToothCall(const sptr<CallBase> &callObjectPtr, TelCallState nextState);
     void HandlePriorState(sptr<CallBase> &callObjectPtr, TelCallState priorState);
     void HandleCallStateUpdatedForVoip(sptr<CallBase> &callObjectPtr, TelCallState priorState, TelCallState nextState);
     bool PreHandleAnswerdState(sptr<CallBase> &callObjectPtr, TelCallState priorState, TelCallState nextState);
@@ -118,7 +121,8 @@ private:
     sptr<CallBase> GetCallBase(int32_t callId);
     AudioInterruptState audioInterruptState_ = AudioInterruptState::INTERRUPT_STATE_DEACTIVATED;
     bool ShouldPlayRingtone() const;
-    bool DealCrsScene(const AudioStandard::AudioRingerMode &ringMode, int32_t accountId);
+    bool DealCrsScene(const sptr<CallBase> incomingCall, const AudioStandard::AudioRingerMode &ringMode,
+        int32_t accountId);
     bool IsEmergencyCallExists();
     void UpdateForegroundLiveCall();
     void ProcessAudioWhenCallActive(sptr<CallBase> &callObjectPtr);
@@ -138,6 +142,7 @@ private:
     void PostProcessRingtone();
     bool IsExternalAudioDevice(AudioDeviceType initDeviceType);
     bool IsInEarAudioDevice(AudioDeviceType initDeviceType);
+    void UpdateDeviceForForegroundCall(const sptr<CallBase> &foregroundCall);
     void AdjustDeviceForCrs(AudioDevice &device, AudioDeviceType deviceType);
     void UnmuteSoundTone();
     void ProcessSoundtone(sptr<CallBase> &callObjectPtr);
@@ -158,9 +163,10 @@ private:
     std::unique_ptr<Tone> tone_;
     std::unique_ptr<Sound> sound_;
     ffrt::mutex mutex_;
-    std::recursive_mutex toneStateLock_;
+    ffrt::recursive_mutex toneStateLock_;
+    std::condition_variable_any toneStateCv_;
     sptr<CallBase> frontCall_ = nullptr;
-    bool isSetAudioDeviceByUser_ = false;
+    std::atomic<bool> isSetAudioDeviceByUser_ = false;
     bool isScoTemporarilyDisabled_ = false;
     int32_t voiceVolume_ = -1;
     AudioDeviceType initCrsDeviceType_ = AudioDeviceType::DEVICE_UNKNOWN;

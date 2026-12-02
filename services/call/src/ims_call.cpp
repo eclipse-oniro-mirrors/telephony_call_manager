@@ -106,6 +106,9 @@ int32_t IMSCall::DialingProcess()
 
 int32_t IMSCall::AnswerCall(int32_t videoState, bool isRTT)
 {
+#ifdef SUPPORT_RTT_CALL
+    rttState_.store(isRTT ? RttCallState::RTT_STATE_YES : RttCallState::RTT_STATE_NO);
+#endif
     return CarrierAnswerCall(videoState, isRTT);
 }
 
@@ -464,10 +467,6 @@ bool IMSCall::IsSupportVideoCall()
         TELEPHONY_LOGW("incoming call not support video upgrade");
         isSupportVideoCall = false;
     }
-    if (GetEmergencyState()) {
-        TELEPHONY_LOGW("emergency call not support video upgrade");
-        isSupportVideoCall = false;
-    }
     return isSupportVideoCall;
 }
 
@@ -502,6 +501,12 @@ int32_t IMSCall::UpdateImsRttCallMode(ImsRTTCallMode mode)
     auto cellularCallConnection = DelayedSingleton<CellularCallConnection>::GetInstance();
     if (cellularCallConnection == nullptr) {
         return TELEPHONY_ERR_LOCAL_PTR_NULL;
+    }
+
+    if (mode == REMOTE_REQUEST_UPGRADE_LOCAL_ACCEPT) {
+        rttState_.store(RttCallState::RTT_STATE_YES);
+    } else if (mode == REMOTE_REQUEST_UPGRADE_LOCAL_REJECT) {
+        rttState_.store(RttCallState::RTT_STATE_NO);
     }
     ret = cellularCallConnection->UpdateImsRttCallMode(callInfo, mode);
     if (ret != TELEPHONY_SUCCESS) {

@@ -16,9 +16,12 @@
 #include "call_status_callback.h"
 
 #include "audio_control_manager.h"
+#include "call_manager_config.h"
 #include "call_ability_report_proxy.h"
 #include "call_manager_errors.h"
+#include "call_state_report_proxy.h"
 #include "call_manager_hisysevent.h"
+#include "call_dialog.h"
 #include "cpp/task_ext.h"
 #include "hitrace_meter.h"
 #include "report_call_info_handler.h"
@@ -38,26 +41,31 @@ CallStatusCallback::CallStatusCallback() {}
 
 CallStatusCallback::~CallStatusCallback() {}
 
+void CallStatusCallback::FillVoipCallInfo(const CallReportInfo &info, CallDetailInfo &detailInfo)
+{
+    detailInfo.voipCallInfo.voipCallId = info.voipCallInfo.voipCallId;
+    detailInfo.voipCallInfo.userName = info.voipCallInfo.userName;
+    (detailInfo.voipCallInfo.userProfile).assign(
+        (info.voipCallInfo.userProfile).begin(), (info.voipCallInfo.userProfile).end());
+    detailInfo.voipCallInfo.extensionId = info.voipCallInfo.extensionId;
+    detailInfo.voipCallInfo.voipBundleName = info.voipCallInfo.voipBundleName;
+    detailInfo.voipCallInfo.abilityName = info.voipCallInfo.abilityName;
+    detailInfo.voipCallInfo.showBannerForIncomingCall = info.voipCallInfo.showBannerForIncomingCall;
+    detailInfo.voipCallInfo.isConferenceCall = info.voipCallInfo.isConferenceCall;
+    detailInfo.voipCallInfo.isVoiceAnswerSupported = info.voipCallInfo.isVoiceAnswerSupported;
+    detailInfo.voipCallInfo.isUserMuteRingToneAllowed = info.voipCallInfo.isUserMuteRingToneAllowed;
+    detailInfo.voipCallInfo.isDialingAllowedDuringCarrierCall =
+        info.voipCallInfo.isDialingAllowedDuringCarrierCall;
+    detailInfo.voipCallInfo.hasMicPermission = info.voipCallInfo.hasMicPermission;
+    detailInfo.voipCallInfo.isCapsuleSticky = info.voipCallInfo.isCapsuleSticky;
+    detailInfo.voipCallInfo.uid = info.voipCallInfo.uid;
+}
+
 int32_t CallStatusCallback::UpdateCallReportInfo(const CallReportInfo &info)
 {
     CallDetailInfo detailInfo;
     if (info.callType == CallType::TYPE_VOIP) {
-        detailInfo.voipCallInfo.voipCallId = info.voipCallInfo.voipCallId;
-        detailInfo.voipCallInfo.userName = info.voipCallInfo.userName;
-        (detailInfo.voipCallInfo.userProfile).assign(
-            (info.voipCallInfo.userProfile).begin(), (info.voipCallInfo.userProfile).end());
-        detailInfo.voipCallInfo.extensionId = info.voipCallInfo.extensionId;
-        detailInfo.voipCallInfo.voipBundleName = info.voipCallInfo.voipBundleName;
-        detailInfo.voipCallInfo.abilityName = info.voipCallInfo.abilityName;
-        detailInfo.voipCallInfo.showBannerForIncomingCall = info.voipCallInfo.showBannerForIncomingCall;
-        detailInfo.voipCallInfo.isConferenceCall = info.voipCallInfo.isConferenceCall;
-        detailInfo.voipCallInfo.isVoiceAnswerSupported = info.voipCallInfo.isVoiceAnswerSupported;
-        detailInfo.voipCallInfo.isUserMuteRingToneAllowed = info.voipCallInfo.isUserMuteRingToneAllowed;
-        detailInfo.voipCallInfo.isDialingAllowedDuringCarrierCall =
-            info.voipCallInfo.isDialingAllowedDuringCarrierCall;
-        detailInfo.voipCallInfo.hasMicPermission = info.voipCallInfo.hasMicPermission;
-        detailInfo.voipCallInfo.isCapsuleSticky = info.voipCallInfo.isCapsuleSticky;
-        detailInfo.voipCallInfo.uid = info.voipCallInfo.uid;
+        FillVoipCallInfo(info, detailInfo);
     }
     detailInfo.callType = info.callType;
     detailInfo.accountId = info.accountId;
@@ -66,7 +74,16 @@ int32_t CallStatusCallback::UpdateCallReportInfo(const CallReportInfo &info)
     detailInfo.callMode = info.callMode;
     detailInfo.voiceDomain = info.voiceDomain;
     detailInfo.mpty = info.mpty;
-    (void)memcpy_s(detailInfo.phoneNum, kMaxNumberLen, info.accountNum, kMaxNumberLen);
+    detailInfo.phoneIndex = info.phoneIndex;
+    if (info.callType == CallType::TYPE_VOIP &&
+        CallManagerConfig::ShouldConvertUsernameToPhoneNum(info.voipCallInfo.uid) &&
+        !info.voipCallInfo.userName.empty()) {
+        TELEPHONY_LOGW("UpdateCallReportInfo convert username to phone number");
+        (void)memcpy_s(detailInfo.phoneNum, kMaxNumberLen, info.voipCallInfo.userName.c_str(),
+            std::min(static_cast<size_t>(kMaxNumberLen), info.voipCallInfo.userName.length()));
+    } else {
+        (void)memcpy_s(detailInfo.phoneNum, kMaxNumberLen, info.accountNum, kMaxNumberLen);
+    }
     (void)memset_s(detailInfo.bundleName, kMaxBundleNameLen, 0, kMaxBundleNameLen);
     sptr<CallBase> callPtr = CallObjectManager::GetOneCallObjectByIndex(INIT_INDEX);
     if (callPtr != nullptr && callPtr->GetCallType() == CallType::TYPE_BLUETOOTH &&
@@ -230,6 +247,17 @@ int32_t CallStatusCallback::SendUssdResult(const int32_t result)
 
 int32_t CallStatusCallback::SendMmiCodeResult(const MmiCodeInfo &info)
 {
+    auto callAbilityReportProxy = DelayedSingleton<CallAbilityReportProxy>::GetInstance();
+    if (callAbilityReportProxy == nullptr) {
+        TELEPHONY_LOGE("callAbilityReportProxy is nullptr");
+        return TELEPHONY_ERR_LOCAL_PTR_NULL;
+    }
+    auto callDialog = DelayedSingleton<CallDialog>::GetInstance();
+    if (callDialog != nullptr && !callDialog->IsAbilityConnectDoneForMmi()) {
+        callDialog->DialogProcessMMICodeExtension();
+        callAbilityReportProxy->CacheMmiCodeInfo(info);
+        return TELEPHONY_SUCCESS;
+    }
     ffrt::submit_h([info] {
         TELEPHONY_LOGI("SendMmiCodeResult result = %{public}d, message = %{public}s", info.result, info.message);
         int32_t ret = DelayedSingleton<CallAbilityReportProxy>::GetInstance()->ReportMmiCodeResult(info);
@@ -330,6 +358,12 @@ int32_t CallStatusCallback::UpdateSetTransferResult(const int32_t result)
     AppExecFwk::PacMap resultInfo;
     resultInfo.PutIntValue("result", result);
     return DelayedSingleton<CallAbilityReportProxy>::GetInstance()->ReportAsyncResults(reportId, resultInfo);
+}
+
+int32_t CallStatusCallback::UpdateCallTransferStatus(int32_t slotId, bool enabled)
+{
+    TELEPHONY_LOGI("UpdateCallTransferStatus slotId=%{public}d, enabled=%{public}d", slotId, enabled);
+    return DelayedSingleton<CallStateReportProxy>::GetInstance()->ReportCallTransferStatusToRegistry(slotId, enabled);
 }
 
 int32_t CallStatusCallback::UpdateGetCallClipResult(const ClipResponse &clipResponse)

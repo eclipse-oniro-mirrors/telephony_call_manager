@@ -54,13 +54,26 @@ namespace Telephony {
     constexpr int32_t WEAR_STATUS_INVALID = 0;
     constexpr int32_t WEAR_STATUS_OFF = 1;
     constexpr int32_t WEAR_STATUS_ON = 2;
+    constexpr int32_t DROP_CALL_BY_THERMAL_PROTECTION = 1;
+    constexpr int32_t DROP_CALL_BY_WATCH_CALL_BLOCKING = DROP_CALL_BY_THERMAL_PROTECTION + 1;
+    constexpr int32_t DROP_CALL_BY_POWER_OFF = DROP_CALL_BY_WATCH_CALL_BLOCKING + 1;
+    constexpr int32_t DROP_CALL_BY_MULTI_CALL_REJECT = DROP_CALL_BY_POWER_OFF + 1;
+    constexpr int32_t DROP_CALL_BY_EXTERNAL_INVOCATION = DROP_CALL_BY_MULTI_CALL_REJECT + 1;
+    constexpr int32_t DROP_CALL_BY_EMC_CALL_EXIST = DROP_CALL_BY_EXTERNAL_INVOCATION + 1;
+    constexpr int32_t DROP_CALL_BY_INVALID_DEVICE_PROPERTY = DROP_CALL_BY_EMC_CALL_EXIST + 1;
+    constexpr int32_t DROP_CALL_BY_OOBE = DROP_CALL_BY_INVALID_DEVICE_PROPERTY + 1;
+    constexpr int32_t DROP_CALL_BY_FOCUS_MODE = DROP_CALL_BY_OOBE + 1;
+    constexpr int32_t DROP_CALL_BY_CALL_BLOCKING = DROP_CALL_BY_FOCUS_MODE + 1;
+    constexpr int32_t DROP_CALL_BY_VOIP_CONFLICT = DROP_CALL_BY_CALL_BLOCKING + 1;
+    constexpr int32_t DROP_CALL_BY_MEETIME_CONFLICT = DROP_CALL_BY_VOIP_CONFLICT + 1;
+    constexpr int32_t DROP_CALL_BY_CALL_NUM_LIMITED = DROP_CALL_BY_MEETIME_CONFLICT + 1;
+    constexpr int32_t DROP_CALL_BY_MEETIME_CALL_ALERTING = DROP_CALL_BY_CALL_NUM_LIMITED + 1;
 class WearStatusObserver : public AAFwk::DataAbilityObserverStub {
 public:
     WearStatusObserver() = default;
     ~WearStatusObserver() = default;
     void OnChange() override;
 };
-class IncomingFlashReminder;
 class CallControlManager : public CallPolicy, public std::enable_shared_from_this<CallControlManager> {
     DECLARE_DELAYED_SINGLETON(CallControlManager)
 
@@ -70,7 +83,8 @@ public:
     int32_t DialCall(std::u16string &number, AppExecFwk::PacMap &extras);
     int32_t AnswerCall(int32_t callId, int32_t videoState, bool isRTT = false);
     int32_t HandlerAnswerCall(int32_t callId, int32_t videoState, bool isRTT = false);
-    int32_t RejectCall(int32_t callId, bool rejectWithMessage, std::u16string textMessage);
+    int32_t RejectCall(int32_t callId, bool rejectWithMessage, std::u16string textMessage,
+        RejectType rejectType = RejectType::CALL_REJECT_NORMAL);
     int32_t HangUpCall(int32_t callId);
     int32_t GetCallState();
     int32_t HoldCall(int32_t callId);
@@ -98,7 +112,7 @@ public:
     int32_t SetCallRestriction(int32_t slotId, CallRestrictionInfo &info);
     int32_t SetCallRestrictionPassword(
         int32_t slotId, CallRestrictionType fac, const char *oldPassword, const char *newPassword);
-    int32_t GetCallTransferInfo(int32_t slotId, CallTransferType type);
+    int32_t GetCallTransferInfo(int32_t slotId, CallTransferType type, bool isIncludeCallForwardingNumber);
     int32_t SetCallTransferInfo(int32_t slotId, CallTransferInfo &info);
     int32_t CanSetCallTransferTime(int32_t slotId, bool &result);
     int32_t SetCallPreferenceMode(int32_t slotId, int32_t mode);
@@ -154,6 +168,7 @@ public:
     int32_t GetVoIPCallState(int32_t &state);
     int32_t SetVoIPCallInfo(int32_t callId, int32_t state, std::string phoneNumber);
     int32_t GetVoIPCallInfo(int32_t &callId, int32_t &state, std::string &phoneNumber);
+    int32_t GetVoipCallState();
     int32_t AddCallLogAndNotification(sptr<CallBase> &callObjectPtr);
     int32_t AddBlockLogAndNotification(sptr<CallBase> &callObjectPtr);
     int32_t HangUpVoipCall();
@@ -165,9 +180,9 @@ public:
     void DisconnectAllCalls(bool isIncludeEmergencyCall = true,
         bool isFromThermalProtection = false, bool isWaitingForResponse = true);
     void StartFlashRemind();
+    void SetRegMmiCodeCallbackState(bool isReg);
     void StopFlashRemind();
-    void ClearFlashReminder();
-    bool SetVirtualCall(bool isVirtual);
+    bool SetRemoteControlEnable(bool IsRemoteControlEnable);
 #ifdef NOT_SUPPORT_MULTICALL
     bool HangUpOtherCall(int32_t answerCallId);
     void HangUpOtherCallByAnswerCallID(int32_t answerCallId, bool autoAnswerState = false);
@@ -185,6 +200,7 @@ public:
     bool IsThermalProtectionRequired();
     bool IsEmergencyCall(const sptr<CallBase> &call);
 #endif
+    static bool GetIsWearableDevice();
 
 private:
     void CallStateObserve();
@@ -212,8 +228,15 @@ private:
     void sendEventToVoip(CallAbilityEventId eventId);
     bool IsCallActivated(const TelCallState& priorState, const TelCallState& nextState);
     void EnqueueAnsweredCall(int32_t callId, int32_t videoState);
+    void ResumeWaitingToRinging(int32_t numActive, int32_t numHeld);
     sptr<CallBase> GetRingCall(int32_t callId, int32_t videoState);
     void PostPendingHangupProtectTask(int32_t callId);
+
+#ifdef CALL_MANAGER_CALL_TRANSFER
+    void HandleTransferCallReportInfo(const sptr<CallBase> &call, bool &isForbidden);
+    void ProcessTransferCall(int32_t callId, const sptr<CallBase> call);
+#endif
+
 private:
     class SystemAbilityListener : public SystemAbilityStatusChangeStub {
     public:
@@ -263,6 +286,7 @@ private:
     bool shouldDisconnect = true;
     bool ReduceRingToneVolume_ = false;
     static std::atomic<bool> alarmSeted_;
+    static bool isWearableDevice_;
     std::vector<int32_t> preloadedCallUiRequestPids_ = {};
     struct AnsweredCallQueue {
         bool hasCall = false;
@@ -285,11 +309,9 @@ private:
     sptr<WearStatusObserver> wearStatusObserver_ = nullptr;
     int32_t wearStatus_ = WEAR_STATUS_INVALID;
     ffrt::mutex wearStatusMutex_;
-    ffrt::mutex reminderMutex_;
     ffrt::mutex ringToneMutex_;
     ffrt::task_handle pendingHangupHandle_ = nullptr;
     ffrt::mutex pendingHangupHandleMutex_;
-    std::shared_ptr<IncomingFlashReminder> incomingFlashReminder_ {nullptr};
 #ifdef CALL_MANAGER_THERMAL_PROTECTION
     std::atomic<int32_t> thermalLevel_ = -1;
 #endif

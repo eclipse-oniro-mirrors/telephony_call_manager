@@ -45,7 +45,7 @@ CallBase::CallBase(DialParaInfo &info)
       blockReason_(0), isEccContact_(false), celiaCallType_(-1), extraParams_(info.extraParams), isAnswered_(false),
       detectDetails_(""), phoneOrWatch_(info.phoneOrWatch), isCustomAccessibility_(info.isCustomAccessibility),
       token_(info.token), isAiAutoAnswer_(false), isForcedReportVoiceCall_(false), newCallUseBox_(info.newCallUseBox),
-      imsDomain_(0), isMicDisabled_(false)
+      imsDomain_(0), isMicDisabled_(false), rejectType_(RejectType::CALL_REJECT_NORMAL)
 {
     (void)memset_s(&contactInfo_, sizeof(ContactInfo), 0, sizeof(ContactInfo));
     (void)memset_s(&numberMarkInfo_, sizeof(NumberMarkInfo), 0, sizeof(NumberMarkInfo));
@@ -64,7 +64,8 @@ CallBase::CallBase(DialParaInfo &info, AppExecFwk::PacMap &extras)
       numberLocation_("default"), blockReason_(0), isEccContact_(false), celiaCallType_(-1),
       extraParams_(info.extraParams), isAnswered_(false), detectDetails_(""), phoneOrWatch_(info.phoneOrWatch),
       isCustomAccessibility_(info.isCustomAccessibility), token_(info.token), isAiAutoAnswer_(false),
-      isForcedReportVoiceCall_(false), newCallUseBox_(info.newCallUseBox), imsDomain_(0), isMicDisabled_(false)
+      isForcedReportVoiceCall_(false), newCallUseBox_(info.newCallUseBox), imsDomain_(0), isMicDisabled_(false),
+      rejectType_(RejectType::CALL_REJECT_NORMAL)
 {
     (void)memset_s(&contactInfo_, sizeof(ContactInfo), 0, sizeof(ContactInfo));
     (void)memset_s(&numberMarkInfo_, sizeof(NumberMarkInfo), 0, sizeof(NumberMarkInfo));
@@ -132,7 +133,11 @@ int32_t CallBase::AnswerCallBase()
 int32_t CallBase::RejectCallBase()
 {
     std::lock_guard<ffrt::mutex> lock(mutex_);
-    answerType_ = CallAnswerType::CALL_ANSWER_REJECT;
+    if (rejectType_ == RejectType::CALL_REJECT_MISSED_CALL) {
+        answerType_ = CallAnswerType::CALL_ANSWER_MISSED;
+    } else {
+        answerType_ = CallAnswerType::CALL_ANSWER_REJECT;
+    }
     return TELEPHONY_SUCCESS;
 }
 
@@ -187,6 +192,7 @@ void CallBase::GetCallAttributeBaseInfo(CallAttributeInfo &info)
         info.name = object.GetStringParam("name");
         info.namePresentation = object.GetIntParam("namePresentation", 0);
         info.antiFraudState = object.GetIntParam("antiFraudState", 0);
+        info.satelliteCallType = object.GetIntParam("SatelliteCallType", 0);
         info.phoneOrWatch = phoneOrWatch_;
         info.imsDomain = imsDomain_;
         info.isCustomAccessibility = isCustomAccessibility_;
@@ -204,7 +210,7 @@ void CallBase::GetCallAttributeBaseInfo(CallAttributeInfo &info)
             TELEPHONY_LOGE("memcpy_s contact name fail");
         }
         info.numberMarkInfo = numberMarkInfo_;
-        if (info.antiFraudState == static_cast<int32_t>(AntiFraudState::ANTIFRAUD_STATE_RISK)) {
+        if (antiFraudState_ == static_cast<int32_t>(AntiFraudState::ANTIFRAUD_STATE_RISK)) {
             info.numberMarkInfo.markType = MarkType::MARK_TYPE_FRAUD_RISK;
             TELEPHONY_LOGI("mark fraud risk success");
         }
@@ -253,6 +259,14 @@ int32_t CallBase::SetTelCallState(TelCallState nextState)
     if (callRunningState_ != CallRunningState::CALL_RUNNING_STATE_CREATE && callState_ == nextState &&
         nextState != TelCallState::CALL_STATUS_DIALING) {
         TELEPHONY_LOGI("Call state duplication %{public}d", nextState);
+        return CALL_ERR_NOT_NEW_STATE;
+    }
+    if (callRunningState_ != CallRunningState::CALL_RUNNING_STATE_CREATE &&
+        (callState_ == TelCallState::CALL_STATUS_DISCONNECTING ||
+        callState_ == TelCallState::CALL_STATUS_DISCONNECTED) && nextState != TelCallState::CALL_STATUS_DISCONNECTED &&
+        nextState != TelCallState::CALL_STATUS_IDLE && nextState != TelCallState::CALL_STATUS_UNKNOWN) {
+        TELEPHONY_LOGE("Call state rollback not allowed, from:%{public}d to:%{public}d",
+            static_cast<int32_t>(callState_), static_cast<int32_t>(nextState));
         return CALL_ERR_NOT_NEW_STATE;
     }
     callState_ = nextState;
@@ -605,6 +619,12 @@ void CallBase::SetAnswerType(CallAnswerType answerType)
     answerType_ = answerType;
 }
 
+void CallBase::SetRejectType(RejectType rejectType)
+{
+    std::lock_guard<ffrt::mutex> lock(mutex_);
+    rejectType_ = rejectType;
+}
+
 CallAnswerType CallBase::GetAnswerType()
 {
     std::lock_guard<ffrt::mutex> lock(mutex_);
@@ -820,16 +840,40 @@ void CallBase::SetBtCallSlotId(int32_t slotId)
     btCallSlotId_ = slotId;
 }
 
-bool CallBase::isNonVirtualCall()
+int32_t CallBase::GetAntiFraudState()
 {
     std::lock_guard<ffrt::mutex> lock(mutex_);
-    return isNonVirtualCall_;
+    return antiFraudState_;
 }
 
-void CallBase::SetNonVirtualCall(bool isNonVirtualCall)
+void CallBase::SetAntiFraudState(int32_t antiFraudState)
 {
     std::lock_guard<ffrt::mutex> lock(mutex_);
-    isNonVirtualCall_ = isNonVirtualCall;
+    antiFraudState_ = antiFraudState;
+}
+
+bool CallBase::IsRemoteControlEnable()
+{
+    std::lock_guard<ffrt::mutex> lock(mutex_);
+    return isRemoteControlEnable_;
+}
+
+void CallBase::SetRemoteControl(bool isRemoteControlEnable)
+{
+    std::lock_guard<ffrt::mutex> lock(mutex_);
+    isRemoteControlEnable_ = isRemoteControlEnable;
+}
+
+void CallBase::SetApCauseReported(bool isReported)
+{
+    std::lock_guard<ffrt::mutex> lock(mutex_);
+    isApCauseReported_ = isReported;
+}
+
+bool CallBase::IsApCauseReported()
+{
+    std::lock_guard<ffrt::mutex> lock(mutex_);
+    return isApCauseReported_;
 }
 } // namespace Telephony
 } // namespace OHOS

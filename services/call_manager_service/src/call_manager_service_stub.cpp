@@ -48,6 +48,10 @@ CallManagerServiceStub::CallManagerServiceStub()
     InitOttServiceRequest();
     InitVoipOperationRequest();
     InitBluetoothOperationRequest();
+
+#ifdef CALL_MANAGER_CALL_TRANSFER
+    InitTransferControlRequest();
+#endif
     memberFuncMap_[INTERFACE_GET_PROXY_OBJECT_PTR] =
         [this](MessageParcel &data, MessageParcel &reply) { return OnGetProxyObjectPtr(data, reply); };
 }
@@ -67,6 +71,8 @@ void CallManagerServiceStub::InitCallBasicRequest()
         [this](MessageParcel &data, MessageParcel &reply) { return OnDialCall(data, reply); };
     memberFuncMap_[static_cast<int32_t>(CallManagerInterfaceCode::INTERFACE_MAKE_CALL)] =
         [this](MessageParcel &data, MessageParcel &reply) { return OnMakeCall(data, reply); };
+    memberFuncMap_[static_cast<int32_t>(CallManagerInterfaceCode::INTERFACE_MAKE_DIRECT_CALL)] =
+        [this](MessageParcel &data, MessageParcel &reply) { return OnMakeDirectCall(data, reply); };
     memberFuncMap_[static_cast<int32_t>(CallManagerInterfaceCode::INTERFACE_MAKE_CALL_WITH_TOKEN)] =
         [this](MessageParcel &data, MessageParcel &reply) { return OnMakeCallWithToken(data, reply); };
     memberFuncMap_[static_cast<int32_t>(CallManagerInterfaceCode::INTERFACE_ANSWER_CALL)] =
@@ -101,6 +107,8 @@ void CallManagerServiceStub::InitCallBasicRequest()
         [this](MessageParcel &data, MessageParcel &reply) { return OnRejectCallNoParam(data, reply); };
     memberFuncMap_[static_cast<int32_t>(CallManagerInterfaceCode::INTERFACE_DISCONNECT_CALL_NO_PARAM)] =
         [this](MessageParcel &data, MessageParcel &reply) { return OnHangUpCallNoParam(data, reply); };
+    memberFuncMap_[static_cast<int32_t>(CallManagerInterfaceCode::INTERFACE_REJECT_CALL_WITH_TYPE)] =
+        [this](MessageParcel &data, MessageParcel &reply) { return OnRejectCallWithType(data, reply); };
 }
 
 void CallManagerServiceStub::InitCallUtilsRequest()
@@ -213,6 +221,8 @@ void CallManagerServiceStub::InitCallMultimediaRequest()
         [this](MessageParcel &data, MessageParcel &reply) { return OnSetDeviceDirection(data, reply); };
     memberFuncMap_[static_cast<int32_t>(CallManagerInterfaceCode::INTERFACE_UPDATE_CALL_MEDIA_MODE)] =
         [this](MessageParcel &data, MessageParcel &reply) { return OnUpdateCallMediaMode(data, reply); };
+    memberFuncMap_[static_cast<int32_t>(CallManagerInterfaceCode::INTERFACE_SET_REG_MMI_CODE_CALLBACK_STATE)] =
+        [this](MessageParcel &data, MessageParcel &reply) { return OnSetRegMmiCodeCallbackState(data, reply); };
     memberFuncMap_[static_cast<int32_t>(CallManagerInterfaceCode::INTERFACE_REPORT_AUDIO_DEVICE_INFO)] =
         [this](MessageParcel &data, MessageParcel &reply) { return OnReportAudioDeviceInfo(data, reply); };
     memberFuncMap_[static_cast<int32_t>(CallManagerInterfaceCode::INTERFACE_CANCEL_CALL_UPGRADE)] =
@@ -251,6 +261,8 @@ void CallManagerServiceStub::InitImsServiceRequest()
         [this](MessageParcel &data, MessageParcel &reply) { return OnSetVoIPCallInfo(data, reply); };
     memberFuncMap_[static_cast<int32_t>(CallManagerInterfaceCode::INTERFACE_GET_VOIP_CALL_INFO)] =
         [this](MessageParcel &data, MessageParcel &reply) { return OnGetVoIPCallInfo(data, reply); };
+    memberFuncMap_[static_cast<int32_t>(CallManagerInterfaceCode::INTERFACE_GET_VOIP_STATE)] =
+        [this](MessageParcel &data, MessageParcel &reply) { return OnGetVoipCallState(data, reply); };
 #ifdef SUPPORT_RTT_CALL
     memberFuncMap_[static_cast<int32_t>(CallManagerInterfaceCode::INTERFACE_SET_RTT_CAPABILITY_SETTING)] =
         [this](MessageParcel &data, MessageParcel &reply) { return OnSetRttCapability(data, reply); };
@@ -284,6 +296,18 @@ void CallManagerServiceStub::InitBluetoothOperationRequest()
             return OnRegisterBluetoothCallManagerCallbackPtr(data, reply);
         };
 }
+
+#ifdef CALL_MANAGER_CALL_TRANSFER
+void CallManagerServiceStub::InitTransferControlRequest()
+{
+    memberFuncMap_[static_cast<int32_t>(CallManagerInterfaceCode::INTERFACE_REGISTER_TRANSFER_CONTROLLER)] =
+        [this](MessageParcel &data, MessageParcel &reply) { return OnRegisterTransferControl(data, reply); };
+    memberFuncMap_[static_cast<int32_t>(CallManagerInterfaceCode::INTERFACE_UNREGISTER_TRANSFER_CONTROLLER)] =
+        [this](MessageParcel &data, MessageParcel &reply) { return OnUnRegisterTransferControl(data, reply); };
+    memberFuncMap_[static_cast<int32_t>(CallManagerInterfaceCode::INTERFACE_NOTIFY_TRANSFER_CALL_CONTACT)] =
+        [this](MessageParcel &data, MessageParcel &reply) { return OnNotifyTransferCallContact(data, reply); };
+}
+#endif
 
 int32_t CallManagerServiceStub::OnRegisterVoipCallManagerCallback(MessageParcel &data, MessageParcel &reply)
 {
@@ -380,6 +404,7 @@ int32_t CallManagerServiceStub::OnDialCall(MessageParcel &data, MessageParcel &r
     dialInfo.PutIntValue("dialType", data.ReadInt32());
     dialInfo.PutIntValue("callType", data.ReadInt32());
     dialInfo.PutBooleanValue("isRTT", data.ReadBool());
+    dialInfo.PutIntValue("phoneIndex", data.ReadInt32());
     dialInfo.PutStringValue("extraParams", data.ReadString());
     dialInfo.PutStringValue("bundleName", data.ReadString());
     dialInfo.PutBooleanValue("btSlotIdUnknown", data.ReadBool());
@@ -406,6 +431,23 @@ int32_t CallManagerServiceStub::OnMakeCall(MessageParcel &data, MessageParcel &r
         return CALL_ERR_NUMBER_OUT_OF_RANGE;
     }
     result = MakeCall(callNumber);
+    TELEPHONY_LOGI("result:%{public}d", result);
+    if (!reply.WriteInt32(result)) {
+        TELEPHONY_LOGE("fail to write parcel");
+        return TELEPHONY_ERR_WRITE_REPLY_FAIL;
+    }
+    return result;
+}
+
+int32_t CallManagerServiceStub::OnMakeDirectCall(MessageParcel &data, MessageParcel &reply)
+{
+    int32_t result = TELEPHONY_ERR_FAIL;
+    std::string callNumber = data.ReadString();
+    if (callNumber.empty() || callNumber.length() > ACCOUNT_NUMBER_MAX_LENGTH) {
+        TELEPHONY_LOGE("the account number length exceeds the limit");
+        return CALL_ERR_NUMBER_OUT_OF_RANGE;
+    }
+    result = MakeDirectCall(callNumber);
     TELEPHONY_LOGI("result:%{public}d", result);
     if (!reply.WriteInt32(result)) {
         TELEPHONY_LOGE("fail to write parcel");
@@ -732,7 +774,7 @@ int32_t CallManagerServiceStub::OnSetCallRestriction(MessageParcel &data, Messag
     }
     int32_t slotId = data.ReadInt32();
     CallRestrictionInfo *pCRInfo = (CallRestrictionInfo *)data.ReadRawData(sizeof(CallRestrictionInfo));
-    if (pCRInfo == nullptr) {
+    if (pCRInfo == nullptr || strnlen(pCRInfo->password, kMaxNumberLen + 1) == static_cast<size_t>(kMaxNumberLen + 1)) {
         TELEPHONY_LOGE("data error");
         return TELEPHONY_ERR_LOCAL_PTR_NULL;
     }
@@ -786,7 +828,8 @@ int32_t CallManagerServiceStub::OnSetTransferNumber(MessageParcel &data, Message
     }
     int32_t slotId = data.ReadInt32();
     CallTransferInfo *pCTInfo = (CallTransferInfo *)data.ReadRawData(sizeof(CallTransferInfo));
-    if (pCTInfo == nullptr) {
+    if (pCTInfo == nullptr || strnlen(pCTInfo->transferNum, kMaxNumberLen + 1) ==
+        static_cast<size_t>(kMaxNumberLen + 1)) {
         TELEPHONY_LOGE("data error");
         return TELEPHONY_ERR_LOCAL_PTR_NULL;
     }
@@ -1393,12 +1436,34 @@ int32_t CallManagerServiceStub::OnGetVoIPCallInfo(MessageParcel &data, MessagePa
     return TELEPHONY_SUCCESS;
 }
 
+int32_t CallManagerServiceStub::OnGetVoipCallState(MessageParcel &data, MessageParcel &reply)
+{
+    int32_t result = GetVoipCallState();
+    if (!reply.WriteInt32(result)) {
+        TELEPHONY_LOGE("GetVoipCallState fail to write parcel");
+        return TELEPHONY_ERR_WRITE_REPLY_FAIL;
+    }
+    return TELEPHONY_SUCCESS;
+}
+
 int32_t CallManagerServiceStub::OnGetProxyObjectPtr(MessageParcel &data, MessageParcel &reply)
 {
     CallManagerProxyType proxyType = static_cast<CallManagerProxyType>(data.ReadInt32());
     sptr<IRemoteObject> objectPtr = GetProxyObjectPtr(proxyType);
     if (!reply.WriteRemoteObject(objectPtr)) {
         TELEPHONY_LOGE("OnGetProxyObjectPtr fail to write parcel");
+        return TELEPHONY_ERR_WRITE_REPLY_FAIL;
+    }
+    return TELEPHONY_SUCCESS;
+}
+
+int32_t CallManagerServiceStub::OnSetRegMmiCodeCallbackState(MessageParcel &data, MessageParcel &reply)
+{
+    bool isReg = data.ReadBool();
+    int32_t result = SetRegMmiCodeCallbackState(isReg);
+    TELEPHONY_LOGI("result:%{public}d", result);
+    if (!reply.WriteInt32(result)) {
+        TELEPHONY_LOGE("fail to write parcel");
         return TELEPHONY_ERR_WRITE_REPLY_FAIL;
     }
     return TELEPHONY_SUCCESS;
@@ -1505,8 +1570,9 @@ void CallManagerServiceStub::CancelTimer(int32_t id)
 
 int32_t CallManagerServiceStub::OnRegisterBluetoothCallManagerCallbackPtr(MessageParcel &data, MessageParcel &reply)
 {
+    int32_t phoneIndex = data.ReadInt32();
     std::string macAddress = data.ReadString();
-    sptr<ICallStatusCallback> callback = RegisterBluetoothCallManagerCallbackPtr(macAddress);
+    sptr<ICallStatusCallback> callback = RegisterBluetoothCallManagerCallbackPtr(phoneIndex, macAddress);
     if (callback == nullptr) {
         TELEPHONY_LOGE("OnRegisterBluetoothCallManagerCallbackPtr fail.");
         return TELEPHONY_ERR_FAIL;
@@ -1662,6 +1728,17 @@ int32_t CallManagerServiceStub::OnRejectCallNoParam(MessageParcel &data, Message
     return result;
 }
 
+int32_t CallManagerServiceStub::OnRejectCallWithType(MessageParcel &data, MessageParcel &reply)
+{
+    int32_t rejectType = data.ReadInt32();
+    int32_t result = RejectCall(static_cast<RejectType>(rejectType));
+    if (!reply.WriteInt32(result)) {
+        TELEPHONY_LOGE("fail to write parcel");
+        return TELEPHONY_ERR_WRITE_REPLY_FAIL;
+    }
+    return result;
+}
+
 int32_t CallManagerServiceStub::OnHangUpCallNoParam(MessageParcel &data, MessageParcel &reply)
 {
     int32_t result = HangUpCall();
@@ -1686,6 +1763,55 @@ int32_t CallManagerServiceStub::OnGetTransferNumberByNumber(MessageParcel &data,
     }
     return TELEPHONY_SUCCESS;
 }
+
+#ifdef CALL_MANAGER_CALL_TRANSFER
+int32_t CallManagerServiceStub::OnRegisterTransferControl(MessageParcel &data, MessageParcel &reply)
+{
+    TELEPHONY_LOGI("CallManagerServiceStub::OnRegisterTransferControl");
+    int32_t result = TELEPHONY_ERR_FAIL;
+    sptr<IRemoteObject> remote = data.ReadRemoteObject();
+    if (remote == nullptr) {
+        TELEPHONY_LOGE("CallManagerServiceStub::OnRegisterTransferControl remote is nullptr.");
+        reply.WriteInt32(result);
+        return result;
+    }
+
+    sptr<ITransferControlCallback> callback = iface_cast<ITransferControlCallback>(remote);
+    if (callback == nullptr) {
+        TELEPHONY_LOGE("CallManagerServiceStub::OnRegisterTransferControl callback is nullptr.");
+        reply.WriteInt32(result);
+        return result;
+    }
+
+    result = RegisterTransferController(callback);
+    reply.WriteInt32(result);
+    return result;
+}
+
+int32_t CallManagerServiceStub::OnUnRegisterTransferControl(MessageParcel &data, MessageParcel &reply)
+{
+    TELEPHONY_LOGI("CallManagerServiceStub::OnUnRegisterTransferControl");
+    int32_t result = TELEPHONY_ERR_FAIL;
+    result = UnRegisterTransferController();
+    if (!reply.WriteInt32(result)) {
+        TELEPHONY_LOGE("fail to write parcel");
+        return TELEPHONY_ERR_WRITE_REPLY_FAIL;
+    }
+
+    return result;
+}
+
+int32_t CallManagerServiceStub::OnNotifyTransferCallContact(MessageParcel &data, MessageParcel &reply)
+{
+    std::string contactName = data.ReadString();
+    int32_t result = NotifyTransferCallContact(contactName);
+    if (!reply.WriteInt32(result)) {
+        TELEPHONY_LOGE("fail to write parcel");
+        return TELEPHONY_ERR_WRITE_REPLY_FAIL;
+    }
+    return result;
+}
+#endif
 
 int32_t CallManagerServiceStub::OnCheckCallRecordingPermission(MessageParcel &data, MessageParcel &reply)
 {

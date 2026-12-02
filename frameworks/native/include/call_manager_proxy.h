@@ -37,6 +37,11 @@
 #include "common_event_support.h"
 #endif
 
+#ifdef CALL_MANAGER_CALL_TRANSFER
+#include "transfer_control.h"
+#include "transfer_control_callback.h"
+#endif
+
 namespace OHOS {
 namespace Telephony {
 class CallManagerProxy : public std::enable_shared_from_this<CallManagerProxy> {
@@ -50,6 +55,7 @@ public:
     int32_t ObserverOnCallDetailsChange();
     int32_t DialCall(std::u16string number, AppExecFwk::PacMap &extras);
     int32_t MakeCall(std::string number);
+    int32_t MakeDirectCall(std::string number);
     int32_t MakeCallWithToken(std::string number, AppExecFwk::PacMap &options, std::string &token);
     int32_t AnswerCall(int32_t callId, int32_t videoState, bool isRTT = false);
     int32_t RejectCall(int32_t callId, bool isSendSms, std::u16string content);
@@ -116,14 +122,16 @@ public:
     int32_t GetVoIPCallState(int32_t &state);
     int32_t SetVoIPCallInfo(int32_t callId, int32_t state, std::string phoneNumber);
     int32_t GetVoIPCallInfo(int32_t &callId, int32_t &state, std::string &phoneNumber);
+    int32_t GetVoipCallState();
     sptr<IRemoteObject> GetProxyObjectPtr(CallManagerProxyType proxyType);
     void OnRemoteDied(const wptr<IRemoteObject> &remote);
+    int32_t SetRegMmiCodeCallbackState(bool isReg);
     int32_t ReportAudioDeviceInfo();
     int32_t CancelCallUpgrade(int32_t callId);
     int32_t RequestCameraCapabilities(int32_t callId);
     int32_t SendCallUiEvent(int32_t callId, std::string &eventName);
     int32_t PreloadCallUi(bool enable);
-    sptr<ICallStatusCallback> RegisterBluetoothCallManagerCallbackPtr(std::string &macAddress);
+    sptr<ICallStatusCallback> RegisterBluetoothCallManagerCallbackPtr(int32_t phoneIndex, std::string &macAddress);
     int32_t SendUssdResponse(int32_t slotId, std::string &content);
     int32_t SetCallPolicyInfo(bool isDialingTrustlist, const std::vector<std::string> &dialingList,
         bool isIncomingTrustlist, const std::vector<std::string> &incomingList);
@@ -140,8 +148,15 @@ public:
     int32_t SetCallAudioMode(int32_t mode, int32_t scenarios);
     int32_t AnswerCall();
     int32_t RejectCall();
+    int32_t RejectCall(RejectType rejectType);
     int32_t HangUpCall();
     int32_t GetCallTransferInfo(const std::string number, CallTransferType type);
+
+#ifdef CALL_MANAGER_CALL_TRANSFER
+    int32_t RegisterTransferController(std::unique_ptr<TransferControl> &transferControl);
+    int32_t UnRegisterTransferController();
+    int32_t NotifyTransferCallContact(const std::string contactName);
+#endif
 
 private:
     int32_t ConnectService();
@@ -180,15 +195,20 @@ private:
 
 private:
     int32_t systemAbilityId_;
-    ffrt::shared_mutex clientLock_;
+    ffrt::shared_mutex clientLock_{};
     bool registerStatus_;
     bool initStatus_;
     sptr<ICallManagerService> callManagerServicePtr_ = nullptr;
     sptr<CallAbilityCallback> callAbilityCallbackPtr_ = nullptr;
-    std::mutex mutex_;
+    ffrt::mutex mutex_;
     sptr<IRemoteObject::DeathRecipient> deathRecipient_ { nullptr };
 #ifdef CALL_MANAGER_AUTO_START_OPTIMIZE
     std::unique_ptr<CallManagerCallback> callBack_ = nullptr;
+#endif
+
+#ifdef CALL_MANAGER_CALL_TRANSFER
+    sptr<TransferControlCallback> transferControlCallbackPtr_ = nullptr;
+    std::atomic<bool> isTransferCbRegistered_ = false;
 #endif
 };
 } // namespace Telephony

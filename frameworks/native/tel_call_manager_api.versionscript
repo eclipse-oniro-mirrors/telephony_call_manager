@@ -23,9 +23,9 @@
       *CellularCallProxy*;
       *ICallStatusCallback*;
       *NearlinkCallClient*;
+      *TransferControlCallback*;
       *VoipCallConnection*;
       *VoipCallManagerProxy*;
-      *SuperPrivacyManagerClient*;
     };
   local:
     *;

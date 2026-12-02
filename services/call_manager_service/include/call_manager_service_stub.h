@@ -47,6 +47,11 @@ private:
     void InitOttServiceRequest();
     void InitVoipOperationRequest();
     void InitBluetoothOperationRequest();
+
+#ifdef CALL_MANAGER_CALL_TRANSFER
+    void InitTransferControlRequest();
+#endif
+
     int32_t SetTimer(uint32_t code);
     void CancelTimer(int32_t id);
 
@@ -55,6 +60,7 @@ private:
     int32_t OnObserverOnCallDetailsChange(MessageParcel &data, MessageParcel &reply);
     int32_t OnDialCall(MessageParcel &data, MessageParcel &reply);
     int32_t OnMakeCall(MessageParcel &data, MessageParcel &reply);
+    int32_t OnMakeDirectCall(MessageParcel &data, MessageParcel &reply);
     int32_t OnMakeCallWithToken(MessageParcel &data, MessageParcel &reply);
     int32_t OnAcceptCall(MessageParcel &data, MessageParcel &reply);
     int32_t OnRejectCall(MessageParcel &data, MessageParcel &reply);
@@ -120,7 +126,9 @@ private:
     int32_t OnGetVoIPCallState(MessageParcel &data, MessageParcel &reply);
     int32_t OnSetVoIPCallInfo(MessageParcel &data, MessageParcel &reply);
     int32_t OnGetVoIPCallInfo(MessageParcel &data, MessageParcel &reply);
+    int32_t OnGetVoipCallState(MessageParcel &data, MessageParcel &reply);
     int32_t OnGetProxyObjectPtr(MessageParcel &data, MessageParcel &reply);
+    int32_t OnSetRegMmiCodeCallbackState(MessageParcel &data, MessageParcel &reply);
     int32_t OnReportAudioDeviceInfo(MessageParcel &data, MessageParcel &reply);
     int32_t OnCancelCallUpgrade(MessageParcel &data, MessageParcel &reply);
     int32_t OnRequestCameraCapabilities(MessageParcel &data, MessageParcel &reply);
@@ -131,7 +139,6 @@ private:
     int32_t OnRegisterBluetoothCallManagerCallbackPtr(MessageParcel &data, MessageParcel &reply);
     int32_t OnSendUssdResponse(MessageParcel &data, MessageParcel &reply);
     int32_t OnSetCallPolicyInfo(MessageParcel &data, MessageParcel &reply);
-    int32_t OnWriteVoipCallFaultEvent(MessageParcel &data, MessageParcel &reply);
     int32_t OnEndCall(MessageParcel &data, MessageParcel &reply);
     int32_t OnHasDistributedCommunicationCapability(MessageParcel &data, MessageParcel &reply);
     int32_t OnNotifyVoIPAudioStreamStart(MessageParcel &data, MessageParcel &reply);
@@ -142,8 +149,16 @@ private:
     int32_t OnSetCallAudioMode(MessageParcel &data, MessageParcel &reply);
     int32_t OnAcceptCallNoParam(MessageParcel &data, MessageParcel &reply);
     int32_t OnRejectCallNoParam(MessageParcel &data, MessageParcel &reply);
+    int32_t OnRejectCallWithType(MessageParcel &data, MessageParcel &reply);
     int32_t OnHangUpCallNoParam(MessageParcel &data, MessageParcel &reply);
     int32_t OnGetTransferNumberByNumber(MessageParcel &data, MessageParcel &reply);
+
+#ifdef CALL_MANAGER_CALL_TRANSFER
+    int32_t OnRegisterTransferControl(MessageParcel &data, MessageParcel &reply);
+    int32_t OnUnRegisterTransferControl(MessageParcel &data, MessageParcel &reply);
+    int32_t OnNotifyTransferCallContact(MessageParcel &data, MessageParcel &reply);
+#endif
+
     int32_t OnCheckCallRecordingPermission(MessageParcel &data, MessageParcel &reply);
 
     std::map<uint32_t, CallManagerServiceFunc> memberFuncMap_;

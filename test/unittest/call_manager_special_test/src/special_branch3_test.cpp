@@ -25,8 +25,23 @@
 #include "voip_call_manager_proxy.h"
 #include "call_status_callback.h"
 #include "cellular_call_proxy.h"
+#include "transfer_control_callback_proxy.h"
+#include "transfer_control_callback.h"
+#include "call_manager_info.h"
 
 namespace OHOS::Telephony {
+namespace {
+void TestRejectCall(const sptr<IRemoteObject> &remote, int32_t expected)
+{
+    CallManagerServiceProxy proxy(remote);
+    std::u16string textMessage = u"test";
+    EXPECT_EQ(proxy.RejectCall(0, false, textMessage), expected);
+    EXPECT_EQ(proxy.RejectCall(0, true, textMessage), expected);
+    EXPECT_EQ(proxy.RejectCall(), expected);
+    EXPECT_EQ(proxy.RejectCall(RejectType::CALL_REJECT_NORMAL), expected);
+    EXPECT_EQ(proxy.RejectCall(RejectType::CALL_REJECT_MISSED_CALL), expected);
+}
+} // namespce
 using namespace testing::ext;
 class SpecialBranch3Test : public testing::Test {
 public:
@@ -118,6 +133,7 @@ HWTEST_F(SpecialBranch3Test, Telephony_CallManagerServiceProxy_002, TestSize.Lev
     EXPECT_EQ(proxy.SetCallPreferenceMode(0, 0), TELEPHONY_ERR_IPC_CONNECT_STUB_FAIL);
     std::u16string msg = u"";
     EXPECT_EQ(proxy.CombineConference(0), TELEPHONY_ERR_IPC_CONNECT_STUB_FAIL);
+    EXPECT_EQ(proxy.SetRegMmiCodeCallbackState(true), TELEPHONY_ERR_IPC_CONNECT_STUB_FAIL);
     EXPECT_EQ(proxy.SeparateConference(0), TELEPHONY_ERR_IPC_CONNECT_STUB_FAIL);
     EXPECT_EQ(proxy.KickOutFromConference(0), TELEPHONY_ERR_IPC_CONNECT_STUB_FAIL);
     EXPECT_EQ(proxy.ControlCamera(0, msg), TELEPHONY_ERR_IPC_CONNECT_STUB_FAIL);
@@ -181,7 +197,7 @@ HWTEST_F(SpecialBranch3Test, Telephony_CallManagerServiceProxy_003, TestSize.Lev
     EXPECT_EQ(proxy.RequestCameraCapabilities(0), TELEPHONY_ERR_IPC_CONNECT_STUB_FAIL);
     EXPECT_EQ(proxy.SendCallUiEvent(0, code), TELEPHONY_ERR_IPC_CONNECT_STUB_FAIL);
     EXPECT_EQ(proxy.PreloadCallUi(true), TELEPHONY_ERR_IPC_CONNECT_STUB_FAIL);
-    EXPECT_EQ(proxy.RegisterBluetoothCallManagerCallbackPtr(code), nullptr);
+    EXPECT_EQ(proxy.RegisterBluetoothCallManagerCallbackPtr(0, code), nullptr);
     EXPECT_EQ(proxy.SendUssdResponse(0, code), TELEPHONY_ERR_IPC_CONNECT_STUB_FAIL);
     std::vector<std::string> dialingList;
     std::vector<std::string> incomingList;
@@ -198,6 +214,39 @@ HWTEST_F(SpecialBranch3Test, Telephony_CallManagerServiceProxy_003, TestSize.Lev
     EXPECT_NE(proxy.SendRttMessage(callId, message), TELEPHONY_SUCCESS);
     EXPECT_NE(proxy.SetRttCapability(slotId, isEnable), TELEPHONY_SUCCESS);
 #endif
+}
+
+/**
+ * @tc.number   Telephony_CallManagerServiceProxy_004
+ * @tc.name     test branch
+ * @tc.desc     Function test
+ */
+HWTEST_F(SpecialBranch3Test, Telephony_CallManagerServiceProxy_004, TestSize.Level1)
+{
+    sptr<IRemoteObject> impl;
+    TestRejectCall(impl, TELEPHONY_ERR_IPC_CONNECT_STUB_FAIL);
+}
+
+/**
+ * @tc.number   Telephony_CallManagerServiceProxy_005
+ * @tc.name     test branch
+ * @tc.desc     Function test
+ */
+HWTEST_F(SpecialBranch3Test, Telephony_CallManagerServiceProxy_005, TestSize.Level1)
+{
+    sptr<MockRemoteObject> remote = new MockRemoteObject(-1);
+    TestRejectCall(remote, TELEPHONY_ERR_IPC_CONNECT_STUB_FAIL);
+}
+
+/**
+ * @tc.number   Telephony_CallManagerServiceProxy_006
+ * @tc.name     test branch
+ * @tc.desc     Function test
+ */
+HWTEST_F(SpecialBranch3Test, Telephony_CallManagerServiceProxy_006, TestSize.Level1)
+{
+    sptr<MockRemoteObject> remote = new MockRemoteObject(0);
+    TestRejectCall(remote, TELEPHONY_SUCCESS);
 }
 
 /**
@@ -225,6 +274,7 @@ HWTEST_F(SpecialBranch3Test, Telephony_CallManagerProxy_001, TestSize.Level1)
     OttCallEventInfo ottInfo;
     EXPECT_EQ(callManagerProxyPtr->ReportOttCallEventInfo(ottInfo), TELEPHONY_ERR_IPC_CONNECT_STUB_FAIL);
     EXPECT_EQ(callManagerProxyPtr->CloseUnFinishedUssd(0), TELEPHONY_ERR_IPC_CONNECT_STUB_FAIL);
+    EXPECT_EQ(callManagerProxyPtr->SetRegMmiCodeCallbackState(true), TELEPHONY_ERR_PERMISSION_ERR);
     EXPECT_EQ(callManagerProxyPtr->InputDialerSpecialCode(id), TELEPHONY_ERR_IPC_CONNECT_STUB_FAIL);
     EXPECT_EQ(callManagerProxyPtr->RemoveMissedIncomingCallNotification(), TELEPHONY_ERR_IPC_CONNECT_STUB_FAIL);
     EXPECT_EQ(callManagerProxyPtr->ReportAudioDeviceInfo(), TELEPHONY_ERR_IPC_CONNECT_STUB_FAIL);
@@ -243,6 +293,20 @@ HWTEST_F(SpecialBranch3Test, Telephony_CallManagerProxy_001, TestSize.Level1)
 }
 
 /**
+ * @tc.number   SpecialBranch3Test_CallManagerServiceProxy_SetRegMmiCodeCallbackState_Success
+ * @tc.name     CallManagerServiceProxy_SetRegMmiCodeCallbackState_Success
+ * @tc.desc     With MockRemoteObject, test SetRegMmiCodeCallbackState success path
+ */
+HWTEST_F(SpecialBranch3Test, CallManagerServiceProxy_SetRegMmiCodeCallbackState_Success, TestSize.Level1)
+{
+    sptr<MockRemoteObject> remote = new MockRemoteObject(0);
+    CallManagerServiceProxy proxy(remote);
+    bool boolValue = false;
+    int32_t result = proxy.SetRegMmiCodeCallbackState(boolValue);
+    EXPECT_EQ(result, TELEPHONY_SUCCESS);
+}
+
+/**
  * @tc.number   Telephony_VoipCallManagerProxy_001
  * @tc.name     test branch
  * @tc.desc     Function test
@@ -252,6 +316,19 @@ HWTEST_F(SpecialBranch3Test, Telephony_VoipCallManagerProxy_001, TestSize.Level1
     sptr<IRemoteObject> impl;
     VoipCallManagerProxy proxy(impl);
     VoipCallEventInfo events;
+    AppExecFwk::PacMap callAttribute;
+    callAttribute.PutStringValue("callId", "test_call_id");
+    callAttribute.PutIntValue("voipCallType", static_cast<int32_t>(VoipCallType::VOIP_CALL_VOICE));
+    callAttribute.PutStringValue("userName", "testUser");
+    callAttribute.PutStringValue("abilityName", "testAbility");
+    callAttribute.PutIntValue("voipCallState", static_cast<int32_t>(VoipCallState::VOIP_CALL_STATE_INCOMING));
+    callAttribute.PutBooleanValue("showBannerForIncomingCall", true);
+    callAttribute.PutBooleanValue("isConferenceCall", false);
+    callAttribute.PutBooleanValue("isVoiceAnswerSupported", true);
+    callAttribute.PutBooleanValue("isUserMuteRingToneAllowed", true);
+    callAttribute.PutBooleanValue("isDialingAllowedDuringCarrierCall", true);
+    std::vector<uint8_t> userProfile = { 0 };
+    ErrorReason reason = ErrorReason::ERROR_NONE;
     EXPECT_EQ(proxy.Answer(events, 0), TELEPHONY_ERR_IPC_CONNECT_STUB_FAIL);
     EXPECT_EQ(proxy.HangUp(events), TELEPHONY_ERR_IPC_CONNECT_STUB_FAIL);
     EXPECT_EQ(proxy.Reject(events), TELEPHONY_ERR_IPC_CONNECT_STUB_FAIL);
@@ -263,6 +340,7 @@ HWTEST_F(SpecialBranch3Test, Telephony_VoipCallManagerProxy_001, TestSize.Level1
     EXPECT_EQ(proxy.ReportCallAudioEventChange("", CallAudioEvent::AUDIO_EVENT_MUTED),
         TELEPHONY_ERR_IPC_CONNECT_STUB_FAIL);
     EXPECT_EQ(proxy.NotifyVoIPAudioStreamStart(20020211), TELEPHONY_ERR_IPC_CONNECT_STUB_FAIL);
+    EXPECT_EQ(proxy.ReportCallAttributeChange(callAttribute, userProfile, reason), TELEPHONY_ERR_IPC_CONNECT_STUB_FAIL);
 }
 /**
  * @tc.number   Telephony_CallStatusCallbackProxy_001
@@ -395,6 +473,219 @@ HWTEST_F(SpecialBranch3Test, Telephony_callularCallProxy_002, TestSize.Level1)
     EXPECT_NE(Proxy->RequestCameraCapabilities(slotId, index), TELEPHONY_SUCCESS);
     EXPECT_FALSE(Proxy->IsMmiCode(slotId, number));
 }
+
+/**
+ * @tc.number   Telephony_VoipCallManagerProxy_ReportCallAttributeChange_001
+ * @tc.name     test ReportCallAttributeChange with empty callId
+ * @tc.desc     Function test
+ */
+HWTEST_F(SpecialBranch3Test, Telephony_VoipCallManagerProxy_ReportCallAttributeChange_001, TestSize.Level1)
+{
+    sptr<IRemoteObject> impl;
+    auto Proxy = std::make_shared<VoipCallManagerProxy>(impl);
+    AppExecFwk::PacMap callAttribute;
+    callAttribute.PutStringValue("callId", "");
+    callAttribute.PutIntValue("voipCallType", static_cast<int32_t>(VoipCallType::VOIP_CALL_VOICE));
+    callAttribute.PutStringValue("userName", "testUser");
+    callAttribute.PutStringValue("abilityName", "testAbility");
+    callAttribute.PutIntValue("voipCallState", static_cast<int32_t>(VoipCallState::VOIP_CALL_STATE_INCOMING));
+    callAttribute.PutBooleanValue("showBannerForIncomingCall", true);
+    callAttribute.PutBooleanValue("isConferenceCall", false);
+    callAttribute.PutBooleanValue("isVoiceAnswerSupported", true);
+    callAttribute.PutBooleanValue("isUserMuteRingToneAllowed", true);
+    callAttribute.PutBooleanValue("isDialingAllowedDuringCarrierCall", true);
+    std::vector<uint8_t> userProfile = { 0 };
+    ErrorReason reason = ErrorReason::ERROR_NONE;
+    EXPECT_EQ(Proxy->ReportCallAttributeChange(callAttribute, userProfile, reason), TELEPHONY_ERR_ARGUMENT_INVALID);
+}
+ 
+/**
+ * @tc.number   Telephony_VoipCallManagerProxy_ReportCallAttributeChange_002
+ * @tc.name     test ReportCallAttributeChange with null proxy
+ * @tc.desc     Function test
+ */
+HWTEST_F(SpecialBranch3Test, Telephony_VoipCallManagerProxy_ReportCallAttributeChange_002, TestSize.Level1)
+{
+    sptr<IRemoteObject> impl;
+    auto Proxy = std::make_shared<VoipCallManagerProxy>(impl);
+    AppExecFwk::PacMap callAttribute;
+    callAttribute.PutStringValue("callId", "test_call_id");
+    callAttribute.PutIntValue("voipCallType", static_cast<int32_t>(VoipCallType::VOIP_CALL_VOICE));
+    callAttribute.PutStringValue("userName", "testUser");
+    callAttribute.PutStringValue("abilityName", "testAbility");
+    callAttribute.PutIntValue("voipCallState", static_cast<int32_t>(VoipCallState::VOIP_CALL_STATE_INCOMING));
+    callAttribute.PutBooleanValue("showBannerForIncomingCall", true);
+    callAttribute.PutBooleanValue("isConferenceCall", false);
+    callAttribute.PutBooleanValue("isVoiceAnswerSupported", true);
+    callAttribute.PutBooleanValue("isUserMuteRingToneAllowed", true);
+    callAttribute.PutBooleanValue("isDialingAllowedDuringCarrierCall", true);
+    std::vector<uint8_t> userProfile = { 0 };
+    ErrorReason reason = ErrorReason::ERROR_NONE;
+    EXPECT_EQ(Proxy->ReportCallAttributeChange(callAttribute, userProfile, reason),
+        TELEPHONY_ERR_IPC_CONNECT_STUB_FAIL);
+}
+
+#ifdef CALL_MANAGER_CALL_TRANSFER
+/**
+ * @tc.number   SpecialBranch3Test_CallManagerServiceProxy_RegisterTransferController_NullCallback
+ * @tc.name     CallManagerServiceProxy_RegisterTransferController_NullCallback
+ * @tc.desc     When callback is nullptr, return TELEPHONY_ERR_ARGUMENT_INVALID
+ */
+HWTEST_F(SpecialBranch3Test, CallManagerServiceProxy_RegisterTransferController_NullCallback, TestSize.Level1)
+{
+    sptr<IRemoteObject> impl;
+    CallManagerServiceProxy proxy(impl);
+    EXPECT_EQ(proxy.RegisterTransferController(nullptr), TELEPHONY_ERR_ARGUMENT_INVALID);
+}
+
+/**
+ * @tc.number   SpecialBranch3Test_CallManagerServiceProxy_RegisterTransferController_WriteTokenFail
+ * @tc.name     CallManagerServiceProxy_RegisterTransferController_WriteTokenFail
+ * @tc.desc     When IPC fails after WriteInterfaceToken (null remote), return error
+ */
+HWTEST_F(SpecialBranch3Test, CallManagerServiceProxy_RegisterTransferController_WriteTokenFail, TestSize.Level1)
+{
+    sptr<IRemoteObject> impl;
+    CallManagerServiceProxy proxy(impl);
+    sptr<ITransferControlCallback> callback =
+        (std::make_unique<TransferControlCallback>()).release();
+    EXPECT_NE(callback, nullptr);
+    int32_t result = proxy.RegisterTransferController(callback);
+    EXPECT_NE(result, TELEPHONY_SUCCESS);
+}
+
+/**
+ * @tc.number   SpecialBranch3Test_CallManagerServiceProxy_RegisterTransferController_SendRequestFail
+ * @tc.name     CallManagerServiceProxy_RegisterTransferController_SendRequestFail
+ * @tc.desc     When IPC SendRequest fails, return error code
+ */
+HWTEST_F(SpecialBranch3Test, CallManagerServiceProxy_RegisterTransferController_SendRequestFail, TestSize.Level1)
+{
+    sptr<MockRemoteObject> remote = new MockRemoteObject(-1);
+    CallManagerServiceProxy proxy(remote);
+    sptr<ITransferControlCallback> callback =
+        (std::make_unique<TransferControlCallback>()).release();
+    EXPECT_NE(callback, nullptr);
+    int32_t result = proxy.RegisterTransferController(callback);
+    EXPECT_NE(result, TELEPHONY_SUCCESS);
+}
+
+/**
+ * @tc.number   SpecialBranch3Test_CallManagerServiceProxy_RegisterTransferController_Success
+ * @tc.name     CallManagerServiceProxy_RegisterTransferController_Success
+ * @tc.desc     With MockRemoteObject, test RegisterTransferController success path
+ */
+HWTEST_F(SpecialBranch3Test, CallManagerServiceProxy_RegisterTransferController_Success, TestSize.Level1)
+{
+    sptr<MockRemoteObject> remote = new MockRemoteObject(0);
+    CallManagerServiceProxy proxy(remote);
+    sptr<ITransferControlCallback> callback =
+        (std::make_unique<TransferControlCallback>()).release();
+    EXPECT_NE(callback, nullptr);
+    int32_t result = proxy.RegisterTransferController(callback);
+    EXPECT_EQ(result, TELEPHONY_SUCCESS);
+}
+
+/**
+ * @tc.number   SpecialBranch3Test_CallManagerServiceProxy_UnRegisterTransferController_Success
+ * @tc.name     CallManagerServiceProxy_UnRegisterTransferController_Success
+ * @tc.desc     With MockRemoteObject, test UnRegisterTransferController success path
+ */
+HWTEST_F(SpecialBranch3Test, CallManagerServiceProxy_UnRegisterTransferController_Success, TestSize.Level1)
+{
+    sptr<MockRemoteObject> remote = new MockRemoteObject(0);
+    CallManagerServiceProxy proxy(remote);
+    int32_t result = proxy.UnRegisterTransferController();
+    EXPECT_EQ(result, TELEPHONY_SUCCESS);
+}
+
+/**
+ * @tc.number   SpecialBranch3Test_TransferControlCallbackProxy_OnGetTransferResult_WriteTokenFail
+ * @tc.name     TransferControlCallbackProxy_OnGetTransferResult_WriteTokenFail
+ * @tc.desc     When WriteInterfaceToken fails, return TELEPHONY_ERR_WRITE_DESCRIPTOR_TOKEN_FAIL
+ */
+HWTEST_F(SpecialBranch3Test, TransferControlCallbackProxy_OnGetTransferResult_WriteTokenFail, TestSize.Level1)
+{
+    sptr<IRemoteObject> impl;
+    TransferControlCallbackProxy proxy(impl);
+    TransferCallInfo info;
+    TransferResultInfo resultInfo;
+    int32_t result = proxy.OnGetTransferResult(info, resultInfo);
+    EXPECT_NE(result, TELEPHONY_SUCCESS);
+}
+
+/**
+ * @tc.number   SpecialBranch3Test_TransferControlCallbackProxy_OnGetTransferResult_SendRequestFail
+ * @tc.name     TransferControlCallbackProxy_OnGetTransferResult_SendRequestFail
+ * @tc.desc     When IPC SendRequest fails, return error code
+ */
+HWTEST_F(SpecialBranch3Test, TransferControlCallbackProxy_OnGetTransferResult_SendRequestFail, TestSize.Level1)
+{
+    sptr<MockRemoteObject> remote = new MockRemoteObject(-1);
+    TransferControlCallbackProxy proxy(remote);
+    TransferCallInfo info;
+    TransferResultInfo resultInfo;
+    int32_t result = proxy.OnGetTransferResult(info, resultInfo);
+    EXPECT_NE(result, TELEPHONY_SUCCESS);
+}
+
+/**
+ * @tc.number   SpecialBranch3Test_TransferControlCallbackProxy_OnGetTransferResult_Success
+ * @tc.name     TransferControlCallbackProxy_OnGetTransferResult_Success
+ * @tc.desc     With MockRemoteObject, test OnGetTransferResult success path
+ */
+HWTEST_F(SpecialBranch3Test, TransferControlCallbackProxy_OnGetTransferResult_Success, TestSize.Level1)
+{
+    sptr<MockRemoteObject> remote = new MockRemoteObject(0);
+    TransferControlCallbackProxy proxy(remote);
+    TransferCallInfo info;
+    TransferResultInfo resultInfo;
+    int32_t result = proxy.OnGetTransferResult(info, resultInfo);
+    EXPECT_EQ(result, 0);
+}
+
+/**
+ * @tc.number   SpecialBranch3Test_TransferControlCallbackProxy_OnUpdateTransferCall_WriteTokenFail
+ * @tc.name     TransferControlCallbackProxy_OnUpdateTransferCall_WriteTokenFail
+ * @tc.desc     When WriteInterfaceToken fails, return TELEPHONY_ERR_WRITE_DESCRIPTOR_TOKEN_FAIL
+ */
+HWTEST_F(SpecialBranch3Test, TransferControlCallbackProxy_OnUpdateTransferCall_WriteTokenFail, TestSize.Level1)
+{
+    sptr<IRemoteObject> impl;
+    TransferControlCallbackProxy proxy(impl);
+    TransferCallInfo info;
+    int32_t result = proxy.OnUpdateTransferCall(info);
+    EXPECT_NE(result, TELEPHONY_SUCCESS);
+}
+
+/**
+ * @tc.number   SpecialBranch3Test_TransferControlCallbackProxy_OnUpdateTransferCall_SendRequestFail
+ * @tc.name     TransferControlCallbackProxy_OnUpdateTransferCall_SendRequestFail
+ * @tc.desc     When IPC SendRequest fails, return error code
+ */
+HWTEST_F(SpecialBranch3Test, TransferControlCallbackProxy_OnUpdateTransferCall_SendRequestFail, TestSize.Level1)
+{
+    sptr<MockRemoteObject> remote = new MockRemoteObject(-1);
+    TransferControlCallbackProxy proxy(remote);
+    TransferCallInfo info;
+    int32_t result = proxy.OnUpdateTransferCall(info);
+    EXPECT_NE(result, TELEPHONY_SUCCESS);
+}
+
+/**
+ * @tc.number   SpecialBranch3Test_TransferControlCallbackProxy_OnUpdateTransferCall_Success
+ * @tc.name     TransferControlCallbackProxy_OnUpdateTransferCall_Success
+ * @tc.desc     With MockRemoteObject, test OnUpdateTransferCall success path
+ */
+HWTEST_F(SpecialBranch3Test, TransferControlCallbackProxy_OnUpdateTransferCall_Success, TestSize.Level1)
+{
+    sptr<MockRemoteObject> remote = new MockRemoteObject(0);
+    TransferControlCallbackProxy proxy(remote);
+    TransferCallInfo info;
+    int32_t result = proxy.OnUpdateTransferCall(info);
+    EXPECT_EQ(result, 0);
+}
+#endif
 
 HWTEST_F(SpecialBranch3Test, Telephony_CallManagerServiceProxy_MakeCallWithToken_001, TestSize.Level0)
 {

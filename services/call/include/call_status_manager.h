@@ -25,6 +25,7 @@
 #include "call_incoming_filter_manager.h"
 #include "time_wait_helper.h"
 #include "voip_call_manager_info.h"
+#include "anti_fraud_service_client_type.h"
 #ifdef SUPPORT_RTT_CALL
 #include "ims_rtt_manager.h"
 #endif
@@ -46,13 +47,6 @@ constexpr int32_t DEVICE_PROVISION_UNDEF = -1;
 constexpr int32_t DEVICE_PROVISION_INVALID = 0;
 constexpr int32_t DEVICE_PROVISION_VALID = 1;
 
-class OOBEStatusObserver : public AAFwk::DataAbilityObserverStub {
-public:
-    OOBEStatusObserver() = default;
-    ~OOBEStatusObserver() = default;
-    void OnChange() override;
-};
-
 class CallStatusManager : public CallStatusPolicy {
 public:
     CallStatusManager();
@@ -62,6 +56,7 @@ public:
     int32_t ReportCallProcedureEvents(const std::string &callId, const std::string &procedureJsonStr);
     void HandleDsdaInfo(int32_t slotId);
     void SetImsDomainInfo(const sptr<CallBase> call, int32_t imsDomain);
+    void SetPhoneIndexInfo(const sptr<CallBase> call, int32_t phoneIndex);
     int32_t HandleCallsReportInfo(const CallDetailsInfo &info);
     int32_t HandleDisconnectedCause(const DisconnectedDetails &details);
     int32_t HandleEventResultReportInfo(const CellularCallEventInfo &info);
@@ -70,23 +65,32 @@ public:
     void CallFilterCompleteResult(const CallDetailInfo &info);
     int32_t HandleVoipEventReportInfo(const VoipCallEventInfo &info);
     void HandleCeliaCall(sptr<CallBase> &call);
-    void TriggerAntiFraud(int32_t antiFraudState);
+    void TriggerAntiFraud(int32_t antiFraudState, const OHOS::AntiFraudService::AntiFraudResultExt &antiFraudResultExt);
     int32_t GetAntiFraudSlotId();
     int32_t GetAntiFraudIndex();
     static int32_t GetDevProvisioned();
-    static void RegisterObserver();
+    static int32_t GetDevUserSetupCompleteValue();
     static void UpdateDevProvisioned();
+    static void UpdateUserSetupCompleteValue();
+    static void ResetUserSetupCompleteValue();
+    static bool IsFocusModeOpen();
 #ifdef SUPPORT_RTT_CALL
     void HandleRttEventInfo(const ImsRTTEventType &eventType);
+#endif
+#ifdef CALL_MANAGER_CALL_TRANSFER
+    int32_t NotifyTransferCallContact(const std::string &contactName, sptr<CallBase> &call);
 #endif
 
 private:
     void InitCallBaseEvent();
     int32_t IncomingHandle(const CallDetailInfo &info);
+    int32_t FinalizeIncomingState(sptr<CallBase> &call, const TelCallState nextState);
     int32_t PrepareIncomingCall(const CallDetailInfo &info, bool &isExisted);
     int32_t IncomingVoipCallHandle(const CallDetailInfo &info);
     int32_t OutgoingVoipCallHandle(const CallDetailInfo &info);
     int32_t AnsweredVoipCallHandle(const CallDetailInfo &info);
+    void HangUpCellularCall();
+    void HandleAntiFraudState(const sptr<CallBase> &call, const CallDetailInfo &info);
     int32_t DisconnectingVoipCallHandle(const CallDetailInfo &info);
     int32_t DialingHandle(const CallDetailInfo &info);
     int32_t ActiveHandle(const CallDetailInfo &info);
@@ -126,22 +130,28 @@ private:
     void SetAntiFraudSlotId(int32_t slotId);
     void SetAntiFraudIndex(int32_t index);
     void SetupAntiFraudService(const sptr<CallBase> &call, const CallDetailInfo &info);
+    uint32_t GetAntiFraudDetectType(
+        int32_t slotId, const CallDirection callDirection, const VideoStateType videoStateType);
+    uint32_t GetAntiFraudDetectType(int32_t slotId, const CallDirection callDirection);
     void StopAntiFraudDetect(sptr<CallBase> &call, const CallDetailInfo &info);
-    void UpdateAntiFraudState(sptr<CallBase> &call, int32_t antiFraudState);
+    void PauseAntiFraudDetect(sptr<CallBase> &call, const CallDetailInfo &info);
+    void UpdateAntiFraudState(sptr<CallBase> &call, int32_t antiFraudState,
+        const OHOS::AntiFraudService::AntiFraudResultExt &antiFraudResultExt);
     bool IsContactPhoneNum(const std::string &phoneNum);
     void HandleVideoCallInAdvsecMode(const sptr<CallBase> &call, const CallDetailInfo &info);
     bool IsTrustedNumber(MarkType markType, std::string phoneNumber);
     int32_t UpdateDialingCallInfo(const CallDetailInfo &info);
     void SetContactInfo(sptr<CallBase> &call, std::string phoneNum);
     bool SetBluetoothCallContactInfo(sptr<CallBase> &call, ContactInfo &contactInfo, std::string phoneNum);
+    void StartAntiFraudDetectTask(const sptr<CallBase> &call, const CallDetailInfo &info,
+        const std::string &phoneNum, const VideoStateType videoStateType);
     int32_t HandleRejectCall(sptr<CallBase> &call, bool isBlock);
-    bool ShouldRejectIncomingCall();
+    bool ShouldRejectIncomingCall(sptr<CallBase> &call);
     bool ShouldBlockIncomingCall(const sptr<CallBase> &call, const CallDetailInfo &info);
     bool IsRingOnceCall(const sptr<CallBase> &call, const CallDetailInfo &info);
     int32_t HandleRingOnceCall(sptr<CallBase> &call);
     void CarrierAndVoipConflictProcess(int32_t callId);
     void SetVideoCallState(sptr<CallBase> &call, TelCallState nextState);
-    bool IsFocusModeOpen();
     bool IsRejectCall(sptr<CallBase> &call, const CallDetailInfo &info, bool &block);
     bool PublishIncomingCallBlockInfo(const sptr<CallBase> &callObjectPtr, bool block);
     void CreateAndSaveNewCall(const CallDetailInfo &info, CallDirection direction);
@@ -160,6 +170,8 @@ private:
     int32_t HandleCallReportInfoEx(const CallDetailInfo &info);
     void ClearPendingState(sptr<CallBase> &call);
     void RefreshCallDisconnectReason(const sptr<CallBase> &call, int32_t reason, const std::string &message);
+    void AcquireDisconnectedLock(const sptr<CallBase> &call);
+    void SetSatelliteCallType(sptr<CallBase> &call);
     bool AutoAnswerVideoCallForNotDsda(const sptr<CallBase> disconnectedCall, int32_t activeCallNum);
 #ifdef CALL_MANAGER_WATCH_CALL_BLOCKING
     bool HandleWatchCallDisposition(std::shared_ptr<SpamCallAdapter> &spamCallAdapterPtr, const sptr<CallBase> &call);
@@ -182,6 +194,8 @@ private:
     void InitWatchSystemServiceWrapper();
     void DeInitWatchSystemServiceWrapper();
 #endif
+    void UpdateCallStateOfSatellite(sptr<CallBase> &call, TelCallState priorState, TelCallState nextState);
+    void JudgingAnswerTimeOut(sptr<CallBase> &call, TelCallState priorState, TelCallState nextState);
 
 private:
     CallDetailInfo callReportInfo_;
@@ -204,8 +218,8 @@ private:
     int32_t antiFraudSlotId_ = -1;
     int32_t antiFraudIndex_ = -1;
     ffrt::mutex mutex_;
-    static sptr<OOBEStatusObserver> oobeStatusObserver_;
-    static int32_t deviceProvisioned_;
+    static std::atomic<int32_t> deviceProvisioned_;
+    static std::atomic<int32_t> userSetupComplete_;
 #ifdef CALL_MANAGER_WATCH_CALL_BLOCKING
     void *watchSystemServiceHandler_{nullptr};
     IWatchTelephonyNode *watchTelephonyNode_{nullptr};

@@ -20,6 +20,7 @@
 #define private public
 #include "addcalltoken_fuzzer.h"
 #include "audio_control_manager.h"
+#include "call_records_manager.h"
 #include "cs_call.h"
 #include "fuzzer/FuzzedDataProvider.h"
 
@@ -35,6 +36,12 @@ constexpr int32_t AUDIO_DEVICE_NUM = 6;
 constexpr int32_t AUDIO_EVENT = 30;
 constexpr int32_t AUDIO_SCENE_NUM = 4;
 constexpr int32_t AUDIO_VOLUME_TYPE_NUM = 13;
+constexpr int32_t WAIT_TIME = 2;
+
+void DestoryServiceInstance()
+{
+    DelayedSingleton<CallManagerService>::GetInstance();
+}
 
 void AudioControlManagerFunc(FuzzedDataProvider& provider)
 {
@@ -192,10 +199,19 @@ void DoSomethingInterestingWithMyAPI(const uint8_t *data, size_t size)
 } // namespace OHOS
 
 /* Fuzzer entry point */
+extern "C" int LLVMFuzzerInitialize(int *argc, char ***argv)
+{
+    OHOS::IsServiceInited();
+    atexit(OHOS::DestoryServiceInstance);
+    return 0;
+}
+
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
     OHOS::AddCallTokenFuzzer token;
     /* Run your code on data */
     OHOS::DoSomethingInterestingWithMyAPI(data, size);
+    OHOS::DelayedSingleton<AudioControlManager>::GetInstance()->UnInit();
+    OHOS::DelayedSingleton<AudioControlManager>::DestroyInstance();
     return 0;
 }

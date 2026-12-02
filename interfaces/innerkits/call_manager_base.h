@@ -510,6 +510,10 @@ enum class CallAbilityEventId {
      */
     EVENT_LOCAL_ALERTING = 23,
     /**
+     * Indicates that local has call and using bluetooth device, then tranfer call incoming
+     */
+    EVENT_LOCAL_ALIVE_AND_TRANSFER_INCOMING = 24,
+    /**
      * Indicates that answer voip call from BT.
      */
     EVENT_ANSWER_VOIP_CALL = 255,
@@ -699,6 +703,32 @@ enum class MarkType {
 };
 
 /**
+ * @brief Indicates the type of the antifraud detection state.
+ */
+enum class AntiFraudState {
+    /**
+     * Indicates the default antifraud state.
+     */
+    ANTIFRAUD_STATE_DEFAULT = 0,
+    /**
+     * Indicates the antifraud detection is started.
+     */
+    ANTIFRAUD_STATE_STARTED,
+    /**
+     * Indicates the call is a risk call.
+     */
+    ANTIFRAUD_STATE_RISK,
+    /**
+     * Indicates the call is not a fraud call or detection is stopped.
+     */
+    ANTIFRAUD_STATE_NOT_RISK_OR_STOPPED,
+    /**
+     * Indicates the call is in holding state and pause antifrad detect.
+     */
+    ANTIFRAUD_STATE_HOLDING_PAUSE,
+};
+
+/**
  * @brief Indicates the call event type.
  */
 enum class CellularCallEventType {
@@ -817,24 +847,6 @@ enum class SatCommTempLevel {
 };
 
 /**
- * @brief Indicates the super privacy mode for  call.
- */
-enum class CallSuperPrivacyModeType {
-    /*
-     *  Indicates the super privacy mode for  OFF.
-     */
-    OFF = 0,
-    /*
-     *  Indicates the super privacy mode for  ON_WHEN_FOLDED.
-     */
-    ON_WHEN_FOLDED = 1,
-    /*
-     *  Indicates the super privacy mode for  ALWAYS_ON.
-     */
-    ALWAYS_ON = 2,
-};
-
-/**
  * @brief Indicates dial from phone or watch.
  */
 enum class PhoneOrWatchDial {
@@ -848,6 +860,19 @@ enum class PhoneOrWatchDial {
     WATCH_DIAL = 1,
 };
 
+/**
+ * @brief Indicates satellite call type for satellite call.
+ */
+enum class SatCallType {
+    /** Indicates satellite off. */
+    SAT_CALL_TYPE_OFF = 0,
+
+    /** Indicates the tiantong satellite call type. */
+    SAT_CALL_TYPE_TTS = 1,
+
+    /** Indicates the fengxinzi satellite call type. */
+    SAT_CALL_TYPE_FXZ = 2,
+};
 
 /**
  * @brief Indicates RTT call state.

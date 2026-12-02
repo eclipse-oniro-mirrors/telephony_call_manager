@@ -16,6 +16,7 @@
 #ifndef TELEPHONY_AUDIO_DEVICE_MANAGER_H
 #define TELEPHONY_AUDIO_DEVICE_MANAGER_H
 
+#include <atomic>
 #include <map>
 
 #include "audio_base.h"
@@ -51,10 +52,7 @@ public:
     static bool IsDistributedCallConnected();
     static bool IsWiredHeadsetConnected();
     static void SetDeviceAvailable(AudioDeviceType deviceType, bool available);
-    static bool SetVirtualCall(bool isVirtual);
-    static bool GetVirtualCall();
     static bool IsRemoteDevicesConnected();
-
     bool SwitchDevice(AudioDeviceType device, bool isSetAudioDeviceByUser = false);
     void AddAudioDeviceList(const std::string &address, AudioDeviceType deviceType, const std::string &deviceName);
     void RemoveAudioDeviceList(const std::string &address, AudioDeviceType deviceType);
@@ -65,7 +63,7 @@ public:
     void ResetBtHearingAidDeviceList();
 #endif
     int32_t ReportAudioDeviceChange(const AudioDevice &device);
-    int32_t CopyDeviceData(const std::string &address, const std::string &deviceName);
+    int32_t SyncAudioDeviceInfo(const std::string &address, const std::string &deviceName);
     bool CheckAndSwitchDistributedAudioDevice();
     int32_t ReportAudioDeviceInfo();
     int32_t ReportAudioDeviceInfo(sptr<CallBase> call);
@@ -84,6 +82,11 @@ public:
     void SetAudioDeviceByAudioMode(bool isVoipCall, bool isIncomingCall);
     void SetSpeakerDeactive();
     bool IsSpeakerMode();
+
+#ifdef CALL_MANAGER_CALL_TRANSFER
+    bool IsBluetoothHeadsetConnect();
+#endif
+
 private:
     bool EnableBtSco();
     bool EnableNearlink();
@@ -107,10 +110,18 @@ private:
 #ifdef SUPPORT_HEARING_AID
     void UpdateBtHearingAidDevice(std::string &address, std::string &deviceName);
 #endif
+    bool BuildAudioDevice(const std::string &address, AudioDeviceType deviceType,
+        const std::string &deviceName, AudioDevice &audioDevice);
     bool UpdateDeviceName(const std::string &macAddress, const std::string &deviceName, AudioDeviceType deviceType);
+    void UpdateDeviceTypeForBtCall(sptr<CallBase> call, std::vector<AudioDevice> &transferCallIgnoreDeviceList);
+
+#ifdef CALL_MANAGER_CALL_TRANSFER
+    void UpdateTransferCallDeviceBegin(std::vector<AudioDevice> &transferCallIgnoreDeviceList);
+    void UpdateTransferCallDeviceEnd(sptr<CallBase> call, std::vector<AudioDevice> &transferCallIgnoreDeviceList);
+#endif
     ffrt::mutex mutex_;
     ffrt::mutex infoMutex_;
-    AudioDeviceType audioDeviceType_;
+    std::atomic<AudioDeviceType> audioDeviceType_{AudioDeviceType::DEVICE_UNKNOWN};
     static bool isBtScoDevEnable_;
     static bool isDCallDevEnable_;
     bool isWiredHeadsetDevEnable_ = false;
@@ -123,7 +134,7 @@ private:
     static bool isWiredHeadsetConnected_;
     static bool isBtScoConnected_;
     static bool isDCallDevConnected_;
-    bool isAudioActivated_;
+    std::atomic<bool> isAudioActivated_{false};
     AudioDeviceInfo info_;
     CallAudioMode callAudioMode_;
     ffrt::mutex audioModeMutex_;

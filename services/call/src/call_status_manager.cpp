@@ -18,6 +18,7 @@
 #include <securec.h>
 
 #include "antifraud_service.h"
+#include "call_manager_config.h"
 #include "audio_control_manager.h"
 #include "bluetooth_call.h"
 #include "bluetooth_call_connection.h"
@@ -63,22 +64,30 @@
 #include "watch_lite_call_manager_node.h"
 #endif
 
+#ifdef CALL_MANAGER_CALL_TRANSFER
+#include "call_manager_utils.h"
+#endif
+
 namespace OHOS {
 namespace Telephony {
 constexpr int32_t INIT_INDEX = 0;
 constexpr int32_t PRESENTATION_RESTRICTED = 3;
 constexpr int32_t MAIN_USER_SPACE = 100;
+constexpr int32_t PERCENT_SCALE = 100;
 const std::string ADVSECMODE_STATE = "ohos.boot.advsecmode.state";
 const std::string ANTIFRAUD_FEATURE = "const.telephony.antifraud.supported";
 const std::string PRIMARY_CONTACT = "primary_contact";
 constexpr const char *SYSTEM_VIDEO_RING = "system_video_ring";
-int32_t CallStatusManager::deviceProvisioned_ = DEVICE_PROVISION_UNDEF;
-sptr<OOBEStatusObserver> CallStatusManager::oobeStatusObserver_ = nullptr;
+constexpr const char *ANTIFRAUD_MARK_VOICE_SEMANTIC = "antifraud_mark_voice_semantic";
+constexpr const char *ANTIFRAUD_MARK_XOIP_TRANSFER = "antifraud_mark_xoip_transfer";
+constexpr const char *ANTIFRAUD_MARK_SPEECH_SYNTHESIS = "antifraud_mark_speech_synthesis";
+std::atomic<int32_t> CallStatusManager::deviceProvisioned_ = DEVICE_PROVISION_UNDEF;
+std::atomic<int32_t> CallStatusManager::userSetupComplete_ = DEVICE_PROVISION_UNDEF;
 
 CallStatusManager::CallStatusManager()
 {
     (void)memset_s(&callReportInfo_, sizeof(CallDetailInfo), 0, sizeof(CallDetailInfo));
-    for (int32_t i = 0; i < SLOT_NUM; i++) {
+    for (int32_t i = 0; i < SIM_SLOT_COUNT_MD; i++) {
         (void)memset_s(&callDetailsInfo_[i], sizeof(CallDetailsInfo), 0, sizeof(CallDetailsInfo));
     }
 }
@@ -92,11 +101,11 @@ CallStatusManager::~CallStatusManager()
 
 int32_t CallStatusManager::Init()
 {
-    for (int32_t i = 0; i < SLOT_NUM; i++) {
+    for (int32_t i = 0; i < SIM_SLOT_COUNT_MD; i++) {
         callDetailsInfo_[i].callVec.clear();
         tmpCallDetailsInfo_[i].callVec.clear();
     }
-    for (int32_t i = 0; i < SLOT_NUM; i++) {
+    for (int32_t i = 0; i < SIM_SLOT_COUNT_MD; i++) {
         priorVideoState_[i] = VideoStateType::TYPE_VOICE;
     }
     mEventIdTransferMap_.clear();
@@ -188,14 +197,14 @@ void CallStatusManager::HandleBluetoothCallReportInfo(const CallDetailInfo &info
     sptr<CallBase> call = nullptr;
     if (info.index > 0) {
         if (info.state == TelCallState::CALL_STATUS_DIALING || info.state == TelCallState::CALL_STATUS_ALERTING) {
-            call = GetOneCallObjectByIndexSlotIdAndCallType(INIT_INDEX, info.accountId, info.callType);
+            call = GetOneCallObjectByIndexSlotIdAndCallType(INIT_INDEX, info.accountId, info.callType, info.phoneIndex);
             if (call != nullptr) {
                 BtCallDialingHandleFirst(call, info);
                 return;
             }
         }
         if (call == nullptr) {
-            call = GetOneCallObjectByIndexSlotIdAndCallType(info.index, info.accountId, info.callType);
+            call = GetOneCallObjectByIndexSlotIdAndCallType(info.index, info.accountId, info.callType, info.phoneIndex);
         }
         if ((call == nullptr && info.state == TelCallState::CALL_STATUS_DISCONNECTED) || call != nullptr) {
             return;
@@ -212,7 +221,6 @@ void CallStatusManager::HandleBluetoothCallReportInfo(const CallDetailInfo &info
         AddOneCallObject(call);
         DelayedSingleton<CallControlManager>::GetInstance()->NotifyNewCallCreated(call);
     }
-    return;
 }
 
 void CallStatusManager::SetImsDomainInfo(const sptr<CallBase> call, int32_t imsDomain)
@@ -226,6 +234,18 @@ void CallStatusManager::SetImsDomainInfo(const sptr<CallBase> call, int32_t imsD
         object.SetParam("imsDomain", AAFwk::Integer::Box(imsDomain));
         call->SetExtraParams(object);
     }
+}
+
+void CallStatusManager::SetPhoneIndexInfo(const sptr<CallBase> call, int32_t phoneIndex)
+{
+    if (call == nullptr) {
+        return;
+    }
+    CallAttributeInfo info;
+    call->GetCallAttributeInfo(info);
+    AAFwk::WantParams object = AAFwk::WantParamWrapper::ParseWantParamsWithBrackets(info.extraParamsString);
+    object.SetParam("phoneIndex", AAFwk::Integer::Box(phoneIndex));
+    call->SetExtraParams(object);
 }
 
 void CallStatusManager::HandleDsdaInfo(int32_t slotId)
@@ -265,8 +285,8 @@ int32_t CallStatusManager::HandleCallsReportInfo(const CallDetailsInfo &info)
         for (const auto &it1 : callDetailsInfo_[curSlotId].callVec) {
             if (it.index == it1.index) {
                 // call state changes
-                if (it.state != it1.state || it.mpty != it1.mpty || it.callType != it1.callType
-                    || it.callMode != it1.callMode || it.state == TelCallState::CALL_STATUS_ALERTING) {
+                if (it.state != it1.state || it.mpty != it1.mpty || it.state == TelCallState::CALL_STATUS_ALERTING ||
+                    it.callType == CallType::TYPE_VOIP || it.callMode != it1.callMode || it.callType != it1.callType) {
                     TELEPHONY_LOGI("handle updated call state:%{public}d", it.state);
                     HandleCallReportInfo(it);
                 }
@@ -427,11 +447,12 @@ int32_t CallStatusManager::HandleOttEventReportInfo(const OttCallEventInfo &info
     (void)memset_s(&eventInfo, sizeof(CallEventInfo), 0, sizeof(CallEventInfo));
     if (mOttEventIdTransferMap_.find(info.ottCallEventId) != mOttEventIdTransferMap_.end()) {
         eventInfo.eventId = mOttEventIdTransferMap_[info.ottCallEventId];
-        if (strnlen(info.bundleName, kMaxNumberLen + 1) > static_cast<size_t>(kMaxNumberLen)) {
+        if (strnlen(info.bundleName, kMaxBundleNameLen + 1) > static_cast<size_t>(kMaxBundleNameLen)) {
             TELEPHONY_LOGE("Number out of limit!");
             return CALL_ERR_NUMBER_OUT_OF_RANGE;
         }
-        if (memcpy_s(eventInfo.bundleName, kMaxNumberLen, info.bundleName, strlen(info.bundleName)) != EOK) {
+        if (memcpy_s(eventInfo.bundleName, kMaxBundleNameLen + 1, info.bundleName,
+            strnlen(info.bundleName, kMaxBundleNameLen + 1)) != EOK) {
             TELEPHONY_LOGE("memcpy_s failed!");
             return TELEPHONY_ERR_MEMCPY_FAIL;
         }
@@ -495,10 +516,16 @@ int32_t CallStatusManager::IncomingHandle(const CallDetailInfo &info)
         TELEPHONY_LOGE("CreateNewCall failed!");
         return CALL_ERR_CALL_OBJECT_IS_NULL;
     }
+    SetSatelliteCallType(call);
     if (IsFromTheSameNumberAtTheSameTime(call)) {
         ModifyEsimType();
     }
     SetContactInfo(call, std::string(info.phoneNum));
+    // Bluetooth call does not support spam detection, check the yellow page now
+    auto callNumberUtils = DelayedSingleton<CallNumberUtils>::GetInstance();
+    if (callNumberUtils != nullptr && call->GetCallType() == CallType::TYPE_BLUETOOTH) {
+        callNumberUtils->YellowPageAndMarkUpdate(call);
+    }
 #ifdef SUPPORT_DSOFTBUS
     auto dcMgrInstance = DelayedSingleton<DistributedCommunicationManager>::GetInstance();
     if (!(dcMgrInstance != nullptr && dcMgrInstance->IsSinkRole() && dcMgrInstance->IsConnected())) {
@@ -518,8 +545,14 @@ int32_t CallStatusManager::IncomingHandle(const CallDetailInfo &info)
     HandleVideoCallInAdvsecMode(call, info);
     AddOneCallObject(call);
     StartInComingCallMotionRecognition();
+    SetPhoneIndexInfo(call, info.phoneIndex);
     DelayedSingleton<CallControlManager>::GetInstance()->NotifyNewCallCreated(call);
-    ret = UpdateCallState(call, info.state);
+    return FinalizeIncomingState(call, info.state);
+}
+
+int32_t CallStatusManager::FinalizeIncomingState(sptr<CallBase> &call, const TelCallState nextState)
+{
+    int32_t ret = UpdateCallState(call, nextState);
     if (ret != TELEPHONY_SUCCESS) {
         TELEPHONY_LOGE("UpdateCallState failed!");
         return ret;
@@ -645,6 +678,48 @@ bool CallStatusManager::SetBluetoothCallContactInfo(sptr<CallBase> &call, Contac
     return false;
 }
 
+#ifdef CALL_MANAGER_CALL_TRANSFER
+int32_t CallStatusManager::NotifyTransferCallContact(const std::string &contactName, sptr<CallBase> &call)
+{
+    TELEPHONY_LOGI("CallStatusManager::NotifyTransferCallContact");
+    BluetoothCall *btCall = reinterpret_cast<BluetoothCall *>(call.GetRefPtr());
+    if (btCall == nullptr) {
+        TELEPHONY_LOGE("btCall is nullptr");
+        return TELEPHONY_ERR_LOCAL_PTR_NULL;
+    }
+    auto btConn = DelayedSingleton<BluetoothCallConnection>::GetInstance();
+    if (btConn == nullptr) {
+        TELEPHONY_LOGE("btConn is nullptr");
+        return TELEPHONY_ERR_LOCAL_PTR_NULL;
+    }
+    ContactInfo contactInfo = call->GetCallerInfo();
+    if (contactInfo.name.empty()) {
+        bool isPurePhone = CallManagerUtils::IsPurePhoneNumber(contactName);
+        auto callNumberUtils = DelayedSingleton<CallNumberUtils>::GetInstance();
+
+        if (isPurePhone) {
+            std::string hfpPhoneNum = call->GetAccountNumber();
+            btConn->CancelHfpWaitContactTask();
+            if (callNumberUtils != nullptr &&
+                callNumberUtils->RemoveSeparatorsPhoneNumber(contactName) ==
+                callNumberUtils->RemoveSeparatorsPhoneNumber(hfpPhoneNum)) {
+                TELEPHONY_LOGI("ANCS phone number same as HFP, trigger yellow page query");
+                callNumberUtils->YellowPageAndMarkUpdate(call);
+                return TELEPHONY_SUCCESS;
+            }
+        }
+        btConn->NotifyAncsContactArrived(contactName, btCall);
+        if (isPurePhone && callNumberUtils != nullptr) {
+            TELEPHONY_LOGI("ANCS phone number different from HFP, refresh and trigger yellow page query");
+            callNumberUtils->YellowPageAndMarkUpdate(call);
+        }
+    } else {
+        btConn->CancelHfpWaitContactTask();
+    }
+    return TELEPHONY_SUCCESS;
+}
+#endif
+
 int32_t CallStatusManager::HandleRejectCall(sptr<CallBase> &call, bool isBlock)
 {
     if (call == nullptr) {
@@ -678,11 +753,30 @@ int32_t CallStatusManager::IncomingVoipCallHandle(const CallDetailInfo &info)
     }
     call = CreateNewCall(info, CallDirection::CALL_DIRECTION_IN);
     if (call == nullptr) {
+        sptr<VoIPCall> voipCall = reinterpret_cast<VoIPCall *>(call.GetRefPtr());
+        if (voipCall != nullptr) {
+            if (voipCall->UpdateCallAttributeInfo(info)) {
+                return UpdateCallState(call, info.state);
+            }
+        }
         TELEPHONY_LOGE("CreateVoipCall failed!");
         return CALL_ERR_CALL_OBJECT_IS_NULL;
     }
     
-    call->SetNonVirtualCall(!DelayedSingleton<AudioDeviceManager>::GetInstance()->GetVirtualCall());
+    call->SetRemoteControl(DelayedSingleton<AudioControlManager>::GetInstance()->GetRemoteControlEnable());
+    call->SetTelCallState(TelCallState::CALL_STATUS_INCOMING);
+#ifdef CALL_MANAGER_WATCH_CALL_BLOCKING
+    std::shared_ptr<SpamCallAdapter> spamCallAdapterPtr = std::make_shared<SpamCallAdapter>();
+    bool isDetectedSpamCall = spamCallAdapterPtr->DetectSpamCall(std::string(info.phoneNum),
+        info.accountId, watchTelephonyNode_, static_cast<int32_t>(info.callType));
+    if (isDetectedSpamCall) { // blocking call when query succ
+        if (spamCallAdapterPtr->GetCallDisposition() == CallDisposition::INTERCEPTED) {
+            auto ret = call->RejectCall();
+            TELEPHONY_LOGI("RejectVoipCall ret[%{public}d]", ret);
+            return TELEPHONY_SUCCESS;
+        }
+    }
+#endif
     AddOneCallObject(call);
     DelayedSingleton<CallControlManager>::GetInstance()->NotifyNewCallCreated(call);
     ret = UpdateCallState(call, info.state);
@@ -699,12 +793,6 @@ int32_t CallStatusManager::OutgoingVoipCallHandle(const CallDetailInfo &info)
     sptr<CallBase> call = GetOneCallObjectByVoipCallId(
         info.voipCallInfo.voipCallId, info.voipCallInfo.voipBundleName, info.voipCallInfo.uid);
     if (call != nullptr) {
-        VideoStateType originalType = call->GetVideoStateType();
-        if (originalType != info.callMode) {
-            TELEPHONY_LOGI("change VideoStateType from %{public}d to %{public}d",
-                static_cast<int32_t>(originalType), static_cast<int32_t>(info.callMode));
-            call->SetVideoStateType(info.callMode);
-        }
         sptr<VoIPCall> voipCall = reinterpret_cast<VoIPCall *>(call.GetRefPtr());
         if (voipCall != nullptr) {
             voipCall->UpdateCallAttributeInfo(info);
@@ -716,7 +804,7 @@ int32_t CallStatusManager::OutgoingVoipCallHandle(const CallDetailInfo &info)
         TELEPHONY_LOGE("CreateVoipCall failed!");
         return CALL_ERR_CALL_OBJECT_IS_NULL;
     }
-    call->SetNonVirtualCall(!DelayedSingleton<AudioDeviceManager>::GetInstance()->GetVirtualCall());
+        call->SetRemoteControl(DelayedSingleton<AudioControlManager>::GetInstance()->GetRemoteControlEnable());
     AddOneCallObject(call);
     DelayedSingleton<CallControlManager>::GetInstance()->NotifyNewCallCreated(call);
     ret = UpdateCallState(call, info.state);
@@ -735,11 +823,27 @@ int32_t CallStatusManager::AnsweredVoipCallHandle(const CallDetailInfo &info)
     if (call == nullptr) {
         return ret;
     }
+    if (CallManagerConfig::ShouldHangUpCellularCallBeforeAnswer(info.voipCallInfo.uid)) {
+        HangUpCellularCall();
+    }
     if (DelayedSingleton<CallControlManager>::GetInstance()->NotifyCallStateUpdated(
         call, TelCallState::CALL_STATUS_INCOMING, TelCallState::CALL_STATUS_ANSWERED)) {
         return TELEPHONY_SUCCESS;
     } else {
         return ret;
+    }
+}
+
+void CallStatusManager::HangUpCellularCall()
+{
+    std::list<int32_t> carrierCallList;
+    GetCarrierCallList(carrierCallList);
+    for (int32_t callId : carrierCallList) {
+        sptr<CallBase> carrierCall = CallObjectManager::GetOneCallObject(callId);
+        if (carrierCall != nullptr) {
+            TELEPHONY_LOGI("hang up carrier call id: %{public}d", callId);
+            carrierCall->HangUpCall();
+        }
     }
 }
 
@@ -750,11 +854,11 @@ int32_t CallStatusManager::DisconnectingVoipCallHandle(const CallDetailInfo &inf
     if (call == nullptr) {
         return TELEPHONY_ERROR;
     }
-    if (GetVoipCallNum(true) == 1) {
-        bool res = DelayedSingleton<AudioDeviceManager>::GetInstance()->SetVirtualCall(true);
-        TELEPHONY_LOGE("SetVirtualCall res:%{public}d", res);
+    if (GetVoipCallCountForRemoteControl() == 1) {
+        bool res = DelayedSingleton<AudioControlManager>::GetInstance()->SetRemoteControlEnable(false);
+        TELEPHONY_LOGE("SetRemoteControlEnable res:%{public}d", res);
     }
-    call->SetNonVirtualCall(false);
+    call->SetRemoteControl(false);
     return UpdateCallState(call, TelCallState::CALL_STATUS_DISCONNECTING);
 }
 
@@ -828,7 +932,8 @@ void CallStatusManager::CallFilterCompleteResult(const CallDetailInfo &info)
 int32_t CallStatusManager::UpdateDialingCallInfo(const CallDetailInfo &info)
 {
     TELEPHONY_LOGI("UpdateDialingCallInfo start.");
-    sptr<CallBase> call = GetOneCallObjectByIndexSlotIdAndCallType(info.index, info.accountId, info.callType);
+    sptr<CallBase> call = GetOneCallObjectByIndexSlotIdAndCallType(info.index, info.accountId, info.callType,
+        info.phoneIndex);
     if (call != nullptr) {
         TELEPHONY_LOGI("RefreshCallIfNecessary for not null.");
         call = RefreshCallIfNecessary(call, info);
@@ -874,6 +979,7 @@ int32_t CallStatusManager::DialingHandle(const CallDetailInfo &info)
         SetContactInfo(call, std::string(info.phoneNum));
     }
     AddOneCallObject(call);
+    SetPhoneIndexInfo(call, info.phoneIndex);
     auto callRequestEventHandler = DelayedSingleton<CallRequestEventHandlerHelper>::GetInstance();
     if (info.index == INIT_INDEX) {
         callRequestEventHandler->SetPendingMo(true, call->GetCallID());
@@ -898,12 +1004,13 @@ int32_t CallStatusManager::DialingHandle(const CallDetailInfo &info)
 
 bool CallStatusManager::UpdateDialingHandle(const CallDetailInfo &info, bool &isDistributedDeviceDialing)
 {
-    sptr<CallBase> call = GetOneCallObjectByIndexSlotIdAndCallType(INIT_INDEX, info.accountId, info.callType);
+    sptr<CallBase> call = GetOneCallObjectByIndexSlotIdAndCallType(INIT_INDEX, info.accountId, info.callType,
+        info.phoneIndex);
     if (info.callType == CallType::TYPE_BLUETOOTH) {
         BtCallDialingHandle(call, info);
     } else {
         if (call == nullptr) {
-            call = GetOneCallObjectByIndexSlotIdAndCallType(info.index, info.accountId, info.callType);
+            call = GetOneCallObjectByIndexSlotIdAndCallType(info.index, info.accountId, info.callType, info.phoneIndex);
             isDistributedDeviceDialing = IsDistributeCallSourceStatus();
         }
     }
@@ -920,11 +1027,12 @@ int32_t CallStatusManager::ActiveHandle(const CallDetailInfo &info)
     StopCallMotionRecognition(TelCallState::CALL_STATUS_ACTIVE);
     DelayedSingleton<CallControlManager>::GetInstance()->StopFlashRemind();
     std::string tmpStr(info.phoneNum);
-    sptr<CallBase> call = GetOneCallObjectByIndexSlotIdAndCallType(info.index, info.accountId, info.callType);
+    sptr<CallBase> call = GetOneCallObjectByIndexSlotIdAndCallType(info.index, info.accountId, info.callType,
+        info.phoneIndex);
     if (call == nullptr && IsDcCallConneceted()) {
         TELEPHONY_LOGW("need create new call.");
         CreateAndSaveNewCall(info, CallDirection::CALL_DIRECTION_UNKNOW);
-        call = GetOneCallObjectByIndexSlotIdAndCallType(info.index, info.accountId, info.callType);
+        call = GetOneCallObjectByIndexSlotIdAndCallType(info.index, info.accountId, info.callType, info.phoneIndex);
     }
     if (call == nullptr && !RefreshDialingStateByOtherState(call, info)) {
         TELEPHONY_LOGE("Call is NULL");
@@ -938,9 +1046,10 @@ int32_t CallStatusManager::ActiveHandle(const CallDetailInfo &info)
     std::vector<sptr<CallBase>> conferenceCallList = GetConferenceCallList(call->GetSlotId());
     if (info.mpty == 1 && conferenceCallList.size() > 1) {
         SetConferenceCall(conferenceCallList);
-} else {
+    } else {
         TELEPHONY_LOGI("SubCallSeparateFromConference %{public}d", call->ExitConference());
     }
+
     int32_t ret = UpdateCallState(call, TelCallState::CALL_STATUS_ACTIVE);
     if (ret != TELEPHONY_SUCCESS) {
         TELEPHONY_LOGE("UpdateCallState failed, errCode:%{public}d", ret);
@@ -956,12 +1065,16 @@ int32_t CallStatusManager::ActiveHandle(const CallDetailInfo &info)
     DelayedSingleton<AudioControlManager>::GetInstance()->SetVolumeAudible();
 #endif
     TELEPHONY_LOGI("handle active state success");
-
+    HandleAntiFraudState(call, info);
+    return ret;
+}
+ 
+void CallStatusManager::HandleAntiFraudState(const sptr<CallBase> &call, const CallDetailInfo &info)
+{
     bool isAntiFraudSupport = OHOS::system::GetBoolParameter(ANTIFRAUD_FEATURE, true);
     if (isAntiFraudSupport) {
         SetupAntiFraudService(call, info);
     }
-    return ret;
 }
 
 int32_t CallStatusManager::GetAntiFraudSlotId()
@@ -990,37 +1103,85 @@ void CallStatusManager::SetAntiFraudIndex(int32_t index)
 
 void CallStatusManager::SetupAntiFraudService(const sptr<CallBase> &call, const CallDetailInfo &info)
 {
+    VideoStateType videoStateType = call->GetVideoStateType();
     auto antiFraudService = DelayedSingleton<AntiFraudService>::GetInstance();
-    NumberMarkInfo numberMarkInfo = call->GetNumberMarkInfo();
-    std::string tmpStr(info.phoneNum);
+    if (!antiFraudService->IsAntiFraudSwitchOn(videoStateType) ||
+        !antiFraudService->IsAntiFraudContactsEnabled(videoStateType)) {
+        return;
+    }
     std::vector<int> activedOsAccountIds;
     OHOS::AccountSA::OsAccountManager::QueryActiveOsAccountIds(activedOsAccountIds);
     if (activedOsAccountIds.empty() || activedOsAccountIds[0] != MAIN_USER_SPACE) {
-        TELEPHONY_LOGI("SetupAntiFraudService not in main user space");
+        TELEPHONY_LOGI("No antifraud detection needed: not in main user space now");
         return;
     }
-    if (numberMarkInfo.markType != MarkType::MARK_TYPE_FRAUD &&
-        numberMarkInfo.markType != MarkType::MARK_TYPE_YELLOW_PAGE &&
-        numberMarkInfo.markType != MarkType::MARK_TYPE_ENTERPRISE &&
-        !IsContactPhoneNum(tmpStr) && antiFraudService->IsAntiFraudSwitchOn()) {
-        int32_t slotId = call->GetSlotId();
-        if (slotId == -1) {
-            return;
-        }
-        if (GetAntiFraudSlotId() != -1 || GetAntiFraudIndex() != -1) {
-            return;
-        }
-        SetAntiFraudSlotId(slotId);
-        SetAntiFraudIndex(info.index);
-        ffrt::submit([tmpStr, slotId, info, this]() {
-            int32_t ret = DelayedSingleton<AntiFraudService>::GetInstance()->
-                StartAntiFraudService(tmpStr, slotId, info.index);
-            if (ret != 0) {
-                SetAntiFraudSlotId(-1);
-                SetAntiFraudIndex(-1);
-            }
-        });
+    std::string tmpStr(info.phoneNum);
+    NumberMarkInfo numberMarkInfo = call->GetNumberMarkInfo();
+    int32_t antiFraudState = call->GetAntiFraudState();
+    if (antiFraudState == static_cast<int32_t>(AntiFraudState::ANTIFRAUD_STATE_RISK) ||
+        antiFraudState == static_cast<int32_t>(AntiFraudState::ANTIFRAUD_STATE_NOT_RISK_OR_STOPPED) ||
+        IsContactPhoneNum(tmpStr) ||
+        numberMarkInfo.markType == MarkType::MARK_TYPE_FRAUD ||
+        numberMarkInfo.markType == MarkType::MARK_TYPE_YELLOW_PAGE ||
+        numberMarkInfo.markType == MarkType::MARK_TYPE_ENTERPRISE) {
+        TELEPHONY_LOGI("No antifraud detection needed: "
+            "the call was previously identified as fraud, is a contact number, or has a marked type.");
+        return;
     }
+    StartAntiFraudDetectTask(call, info, tmpStr, videoStateType);
+}
+
+void CallStatusManager::StartAntiFraudDetectTask(const sptr<CallBase> &call, const CallDetailInfo &info,
+    const std::string &phoneNum, const VideoStateType videoStateType)
+{
+    int32_t slotId = call->GetSlotId();
+    if (slotId == -1 || GetAntiFraudSlotId() != -1 || GetAntiFraudIndex() != -1) {
+        return;
+    }
+    SetAntiFraudSlotId(slotId);
+    SetAntiFraudIndex(info.index);
+    wptr<CallBase> callBaseWeakPtr = call;
+    OHOS::AntiFraudService::AfsDetectType detectType;
+    CallDirection callDirection = call->GetCallDirection();
+    detectType.type_ = GetAntiFraudDetectType(slotId, callDirection, videoStateType);
+    detectType.isFirstTime_ = true;
+    detectType.callNum_ = info.phoneNum;
+    detectType.voiceType_ = static_cast<int32_t>(OHOS::AntiFraudService::VoiceType::VOICE_CALL);
+    ffrt::submit([phoneNum, slotId, info, callBaseWeakPtr, this, detectType]() {
+        auto antiFraudService = DelayedSingleton<AntiFraudService>::GetInstance();
+        if (antiFraudService == nullptr) {
+            return;
+        }
+        int32_t ret = antiFraudService->StartAntiFraudService(phoneNum, slotId, info.index, detectType);
+        sptr<CallBase> callBasePtr = callBaseWeakPtr.promote();
+        if (callBasePtr == nullptr) {
+            return;
+        }
+        if (ret != 0) {
+            TELEPHONY_LOGE("StartAntiFraudService failed, stop detect");
+            StopAntiFraudDetect(callBasePtr, info);
+        }
+    });
+}
+
+uint32_t CallStatusManager::GetAntiFraudDetectType(
+    int32_t slotId, const CallDirection callDirection, const VideoStateType videoStateType)
+{
+    sptr<NetworkState> networkState = nullptr;
+    DelayedRefSingleton<CoreServiceClient>::GetInstance().GetNetworkState(slotId, networkState);
+    uint32_t type;
+    if (callDirection == CallDirection::CALL_DIRECTION_OUT ||
+        (callDirection == CallDirection::CALL_DIRECTION_IN && videoStateType == VideoStateType::TYPE_VIDEO) ||
+        (networkState != nullptr && networkState->IsRoaming())) {
+        type = OHOS::AntiFraudService::ANTIFRAUD_DETECT_TYPE_VOICE_SEMANTIC |
+               OHOS::AntiFraudService::ANTIFRAUD_DETECT_TYPE_SPEECH_SYNTHESIS;
+    } else {
+        type = OHOS::AntiFraudService::ANTIFRAUD_DETECT_TYPE_VOICE_SEMANTIC |
+               OHOS::AntiFraudService::ANTIFRAUD_DETECT_TYPE_SPEECH_SYNTHESIS |
+               OHOS::AntiFraudService::ANTIFRAUD_DETECT_TYPE_XOIP_TRANSFER;
+    }
+    TELEPHONY_LOGI("using antifraud detect type = %{public}u", type);
+    return type;
 }
 
 void CallStatusManager::StopAntiFraudDetect(sptr<CallBase> &call, const CallDetailInfo &info)
@@ -1032,7 +1193,23 @@ void CallStatusManager::StopAntiFraudDetect(sptr<CallBase> &call, const CallDeta
     SetAntiFraudSlotId(-1);
     SetAntiFraudIndex(-1);
     TELEPHONY_LOGI("call ending, can begin a new antifraud");
-    UpdateAntiFraudState(call, static_cast<int32_t>(AntiFraudState::ANTIFRAUD_STATE_FINISHED));
+    OHOS::AntiFraudService::AntiFraudResultExt antiFraudResultExt;
+    UpdateAntiFraudState(call, static_cast<int32_t>(AntiFraudState::ANTIFRAUD_STATE_NOT_RISK_OR_STOPPED),
+        antiFraudResultExt);
+}
+
+void CallStatusManager::PauseAntiFraudDetect(sptr<CallBase> &call, const CallDetailInfo &info)
+{
+    if (GetAntiFraudSlotId() != call->GetSlotId() || GetAntiFraudIndex() != info.index) {
+        return;
+    }
+    DelayedSingleton<AntiFraudService>::GetInstance()->StopAntiFraudService(call->GetSlotId(), info.index);
+    SetAntiFraudSlotId(-1);
+    SetAntiFraudIndex(-1);
+    AAFwk::WantParams extraParams = call->GetExtraParams();
+    int32_t antiFraudState = static_cast<int32_t>(AntiFraudState::ANTIFRAUD_STATE_NOT_RISK_OR_STOPPED);
+    extraParams.SetParam("antiFraudState", AAFwk::Integer::Box(antiFraudState));
+    call->SetExtraParams(extraParams);
 }
 
 void CallStatusManager::HandleCeliaCall(sptr<CallBase> &call)
@@ -1047,7 +1224,9 @@ void CallStatusManager::HandleCeliaCall(sptr<CallBase> &call)
     SetAntiFraudSlotId(-1);
     SetAntiFraudIndex(-1);
     TELEPHONY_LOGI("celia call begin, recover AntiFraud SlotId and Index");
-    UpdateAntiFraudState(call, static_cast<int32_t>(AntiFraudState::ANTIFRAUD_STATE_FINISHED));
+    OHOS::AntiFraudService::AntiFraudResultExt antiFraudResultExt;
+    UpdateAntiFraudState(call, static_cast<int32_t>(AntiFraudState::ANTIFRAUD_STATE_NOT_RISK_OR_STOPPED),
+        antiFraudResultExt);
 
     if (call->GetTelCallState() == TelCallState::CALL_STATUS_ACTIVE) {
         int32_t ret = UpdateCallState(call, TelCallState::CALL_STATUS_ACTIVE);
@@ -1057,11 +1236,43 @@ void CallStatusManager::HandleCeliaCall(sptr<CallBase> &call)
     }
 }
 
-void CallStatusManager::UpdateAntiFraudState(sptr<CallBase> &call, int32_t antiFraudState)
+void CallStatusManager::UpdateAntiFraudState(sptr<CallBase> &call, int32_t antiFraudState,
+    const OHOS::AntiFraudService::AntiFraudResultExt &antiFraudResultExt)
 {
+    call->SetAntiFraudState(antiFraudState);
     AAFwk::WantParams extraParams = call->GetExtraParams();
     extraParams.SetParam("antiFraudState", AAFwk::Integer::Box(antiFraudState));
+    TELEPHONY_LOGI("Report AntiFraudState: %{public}d", antiFraudState);
+    std::string antiFraudMarkDetail;
+    if (antiFraudState == static_cast<int32_t>(AntiFraudState::ANTIFRAUD_STATE_RISK)) {
+        extraParams.SetParam("antiFraudResultVoiceText", AAFwk::Integer::Box(
+            int(antiFraudResultExt.isVoiceSemanticFraud)));
+        extraParams.SetParam("antiFraudResultVoiceSynthesis", AAFwk::Integer::Box(
+            int(antiFraudResultExt.isSpeechSynthesisFraud)));
+        extraParams.SetParam("antiFraudResultXoip", AAFwk::Integer::Box(int(antiFraudResultExt.isXoipFraud)));
+        int32_t speechSynthesisPercentProb = static_cast<int>(antiFraudResultExt.speechSynthesisProb * PERCENT_SCALE);
+        extraParams.SetParam("antiFraudProbVoiceSynthesis", AAFwk::Integer::Box(speechSynthesisPercentProb));
+        TELEPHONY_LOGI("Report antifraud result. Voice Semantic: %{public}d; Speech Synthesis: %{public}d;"
+            "Xoip: %{public}d. Report Confidence of Voice Synthesis Result: %{public}d",
+            antiFraudResultExt.isVoiceSemanticFraud, antiFraudResultExt.isSpeechSynthesisFraud,
+            antiFraudResultExt.isXoipFraud, speechSynthesisPercentProb);
+        if (antiFraudResultExt.isVoiceSemanticFraud) {
+            antiFraudMarkDetail = std::string(ANTIFRAUD_MARK_VOICE_SEMANTIC);
+        } else if (antiFraudResultExt.isXoipFraud) {
+            antiFraudMarkDetail = std::string(ANTIFRAUD_MARK_XOIP_TRANSFER);
+        } else if (antiFraudResultExt.isSpeechSynthesisFraud) {
+            antiFraudMarkDetail = std::string(ANTIFRAUD_MARK_SPEECH_SYNTHESIS);
+        }
+    }
     call->SetExtraParams(extraParams);
+    NumberMarkInfo numberMarkInfo = call->GetNumberMarkInfo();
+    if (!antiFraudMarkDetail.empty() && numberMarkInfo.markDetails[0] == '\0') {
+        if (strcpy_s(numberMarkInfo.markDetails, sizeof(numberMarkInfo.markDetails),
+            antiFraudMarkDetail.c_str()) == EOK) {
+            TELEPHONY_LOGI("SetAntiFraudMarkDetail %{public}s succ", antiFraudMarkDetail.c_str());
+            call->SetNumberMarkInfo(numberMarkInfo);
+        }
+    }
 }
 
 bool CallStatusManager::IsContactPhoneNum(const std::string &phoneNum)
@@ -1085,7 +1296,8 @@ bool CallStatusManager::IsContactPhoneNum(const std::string &phoneNum)
     }
 }
 
-void CallStatusManager::TriggerAntiFraud(int32_t antiFraudState)
+void CallStatusManager::TriggerAntiFraud(
+    int32_t antiFraudState, const OHOS::AntiFraudService::AntiFraudResultExt &antiFraudResultExt)
 {
     TELEPHONY_LOGI("TriggerAntiState, antiFraudState = %{public}d", antiFraudState);
     sptr<CallBase> call = nullptr;
@@ -1096,12 +1308,12 @@ void CallStatusManager::TriggerAntiFraud(int32_t antiFraudState)
     for (auto &it : callDetailsInfo_[antiFraudSlotId].callVec) {
         if (it.index == GetAntiFraudIndex()) {
             it.antiFraudState = antiFraudState;
-            call = GetOneCallObjectByIndexSlotIdAndCallType(it.index, it.accountId, it.callType);
+            call = GetOneCallObjectByIndexSlotIdAndCallType(it.index, it.accountId, it.callType, it.phoneIndex);
             break;
         }
     }
     if (antiFraudState == static_cast<int32_t>(AntiFraudState::ANTIFRAUD_STATE_RISK) ||
-        antiFraudState == static_cast<int32_t>(AntiFraudState::ANTIFRAUD_STATE_FINISHED)) {
+        antiFraudState == static_cast<int32_t>(AntiFraudState::ANTIFRAUD_STATE_NOT_RISK_OR_STOPPED)) {
         SetAntiFraudSlotId(-1);
         SetAntiFraudIndex(-1);
         TELEPHONY_LOGI("detect finish, can begin a new antifraud");
@@ -1111,7 +1323,7 @@ void CallStatusManager::TriggerAntiFraud(int32_t antiFraudState)
         return;
     }
     if (antiFraudState != static_cast<int32_t>(AntiFraudState::ANTIFRAUD_STATE_DEFAULT)) {
-        UpdateAntiFraudState(call, antiFraudState);
+        UpdateAntiFraudState(call, antiFraudState, antiFraudResultExt);
     }
 
     if (call->GetTelCallState() == TelCallState::CALL_STATUS_ACTIVE) {
@@ -1149,17 +1361,13 @@ int32_t CallStatusManager::ActiveVoipCallHandle(const CallDetailInfo &info)
         TELEPHONY_LOGE("voip Call is NULL");
         return TELEPHONY_ERR_LOCAL_PTR_NULL;
     }
-    VideoStateType originalType = call->GetVideoStateType();
-    if (originalType != info.callMode) {
-        TELEPHONY_LOGI("change VideoStateType from %{public}d to %{public}d",
-            static_cast<int32_t>(originalType), static_cast<int32_t>(info.callMode));
-        call->SetVideoStateType(info.callMode);
-    }
     sptr<VoIPCall> voipCall = reinterpret_cast<VoIPCall *>(call.GetRefPtr());
-    if (voipCall != nullptr) {
-        voipCall->UpdateCallAttributeInfo(info);
+    if (voipCall == nullptr) {
+        TELEPHONY_LOGE("voip Call is NULL");
+        return TELEPHONY_ERR_LOCAL_PTR_NULL;
     }
-    int32_t ret = UpdateCallState(call, TelCallState::CALL_STATUS_ACTIVE);
+    voipCall->UpdateCallAttributeInfo(info);
+    bool ret = UpdateCallState(call, info.state);
     if (ret != TELEPHONY_SUCCESS) {
         TELEPHONY_LOGE("UpdateCallState failed, errCode:%{public}d", ret);
         return ret;
@@ -1172,16 +1380,17 @@ int32_t CallStatusManager::HoldingHandle(const CallDetailInfo &info)
 {
     TELEPHONY_LOGI("handle holding state");
     std::string tmpStr(info.phoneNum);
-    sptr<CallBase> call = GetOneCallObjectByIndexSlotIdAndCallType(info.index, info.accountId, info.callType);
+    sptr<CallBase> call = GetOneCallObjectByIndexSlotIdAndCallType(info.index, info.accountId, info.callType,
+        info.phoneIndex);
     if (call == nullptr && IsDcCallConneceted()) {
         CreateAndSaveNewCall(info, CallDirection::CALL_DIRECTION_UNKNOW);
-        call = GetOneCallObjectByIndexSlotIdAndCallType(info.index, info.accountId, info.callType);
+        call = GetOneCallObjectByIndexSlotIdAndCallType(info.index, info.accountId, info.callType, info.phoneIndex);
     }
     if (call == nullptr) {
         TELEPHONY_LOGE("Call is NULL");
         return TELEPHONY_ERR_LOCAL_PTR_NULL;
     }
-    StopAntiFraudDetect(call, info);
+    PauseAntiFraudDetect(call, info);
     // if the call is in a conference, it will exit, otherwise just set it holding
     TELEPHONY_LOGI("refresh call.");
     call = RefreshCallIfNecessary(call, info);
@@ -1206,17 +1415,22 @@ int32_t CallStatusManager::AlertHandle(const CallDetailInfo &info)
 {
     TELEPHONY_LOGI("handle alerting state");
     std::string tmpStr(info.phoneNum);
-    sptr<CallBase> call = GetOneCallObjectByIndexSlotIdAndCallType(info.index, info.accountId, info.callType);
+    sptr<CallBase> call = GetOneCallObjectByIndexSlotIdAndCallType(info.index, info.accountId, info.callType,
+        info.phoneIndex);
     if (call == nullptr && IsDcCallConneceted()) {
         TELEPHONY_LOGI("create new call.");
         CreateAndSaveNewCall(info, CallDirection::CALL_DIRECTION_OUT);
-        call = GetOneCallObjectByIndexSlotIdAndCallType(info.index, info.accountId, info.callType);
+        call = GetOneCallObjectByIndexSlotIdAndCallType(info.index, info.accountId, info.callType, info.phoneIndex);
     }
     if (call == nullptr && !RefreshDialingStateByOtherState(call, info)) {
         TELEPHONY_LOGE("Call is NULL");
         return TELEPHONY_ERR_LOCAL_PTR_NULL;
     }
     ClearPendingState(call);
+    if (call->GetTelCallState() == TelCallState::CALL_STATUS_DISCONNECTING) {
+        TELEPHONY_LOGE("call is disconnecting.");
+        return CALL_ERR_CALL_STATE_MISMATCH_OPERATION;
+    }
     TELEPHONY_LOGI("refresh call.");
     call = RefreshCallIfNecessary(call, info);
     int32_t ret = UpdateCallState(call, TelCallState::CALL_STATUS_ALERTING);
@@ -1236,7 +1450,8 @@ int32_t CallStatusManager::DisconnectingHandle(const CallDetailInfo &info)
 {
     TELEPHONY_LOGI("handle disconnecting state");
     std::string tmpStr(info.phoneNum);
-    sptr<CallBase> call = GetOneCallObjectByIndexSlotIdAndCallType(info.index, info.accountId, info.callType);
+    sptr<CallBase> call = GetOneCallObjectByIndexSlotIdAndCallType(info.index, info.accountId, info.callType,
+        info.phoneIndex);
     if (call == nullptr) {
         TELEPHONY_LOGE("Call is NULL");
         return TELEPHONY_ERR_LOCAL_PTR_NULL;
@@ -1267,11 +1482,11 @@ int32_t CallStatusManager::DisconnectedVoipCallHandle(const CallDetailInfo &info
         TELEPHONY_LOGE("UpdateCallState failed, errCode:%{public}d", ret);
         return ret;
     }
-    if (GetVoipCallNum(true) == 1) {
-        bool res = DelayedSingleton<AudioDeviceManager>::GetInstance()->SetVirtualCall(true);
-        TELEPHONY_LOGE("SetVirtualCall res:%{public}d", res);
+    if (GetVoipCallCountForRemoteControl() == 1) {
+        bool res = DelayedSingleton<AudioControlManager>::GetInstance()->SetRemoteControlEnable(false);
+        TELEPHONY_LOGE("SetRemoteControlEnable res:%{public}d", res);
     }
-    call->SetNonVirtualCall(false);
+    call->SetRemoteControl(false);
     DeleteOneCallObject(call->GetCallID());
     TELEPHONY_LOGI("handle disconnected voip call state success");
     return ret;
@@ -1286,7 +1501,8 @@ int32_t CallStatusManager::DisconnectedHandle(const CallDetailInfo &info)
         timeWaitHelper_ = nullptr;
     }
     std::string tmpStr(info.phoneNum);
-    sptr<CallBase> call = GetOneCallObjectByIndexSlotIdAndCallType(info.index, info.accountId, info.callType);
+    sptr<CallBase> call = GetOneCallObjectByIndexSlotIdAndCallType(info.index, info.accountId, info.callType,
+        info.phoneIndex);
     if (call == nullptr && !RefreshDialingStateByOtherState(call, info)) {
         TELEPHONY_LOGE("Call is Null");
         return TELEPHONY_ERR_LOCAL_PTR_NULL;
@@ -1329,12 +1545,27 @@ int32_t CallStatusManager::DisconnectedHandle(const CallDetailInfo &info)
         return TELEPHONY_ERR_LOCAL_PTR_NULL;
     }
     if (CallObjectManager::GetCurrentCallNum() <= 0) {
-        callSuperPrivacyControlManager->RestoreSuperPrivacyMode();
+        callSuperPrivacyControlManager->RestorePrivacyPolicy();
         callControlManager->SetReduceRingToneVolume(false);
     }
     StopCallMotionRecognition(TelCallState::CALL_STATUS_DISCONNECTED);
     callControlManager->StopFlashRemind();
     return TELEPHONY_SUCCESS;
+}
+
+void CallStatusManager::SetSatelliteCallType(sptr<CallBase> &call)
+{
+    if (call == nullptr) {
+        TELEPHONY_LOGE("SetSatelliteCallType failed!");
+        return;
+    }
+    SatCallType satelliteCallType = DelayedSingleton<SatelliteCallControl>::GetInstance()->GetCurSatelliteType();
+    if (satelliteCallType == SatCallType::SAT_CALL_TYPE_OFF) {
+        return;
+    }
+    AAFwk::WantParams params = call->GetExtraParams();
+    params.SetParam("SatelliteCallType", AAFwk::Integer::Box(static_cast<int32_t>(satelliteCallType)));
+    call->SetExtraParams(params);
 }
 
 void CallStatusManager::StopCallMotionRecognition(TelCallState nextState)
@@ -1572,6 +1803,23 @@ void CallStatusManager::AutoAnswer(int32_t activeCallNum, int32_t waitingCallNum
     }
 }
 
+void CallStatusManager::UpdateCallStateOfSatellite(sptr<CallBase> &call, TelCallState priorState,
+    TelCallState nextState)
+{
+    if (call->GetCallType() == CallType::TYPE_SATELLITE) {
+        DelayedSingleton<SatelliteCallControl>::GetInstance()->
+            HandleSatelliteCallStateUpdate(call, priorState, nextState);
+    }
+}
+
+void CallStatusManager::JudgingAnswerTimeOut(sptr<CallBase> &call, TelCallState priorState, TelCallState nextState)
+{
+    if (priorState == TelCallState::CALL_STATUS_INCOMING && nextState == TelCallState::CALL_STATUS_ACTIVE) {
+        DelayedSingleton<CallManagerHisysevent>::GetInstance()->JudgingAnswerTimeOut(
+            call->GetSlotId(), call->GetCallID(), static_cast<int32_t>(call->GetVideoStateType()));
+    }
+}
+
 int32_t CallStatusManager::UpdateCallState(sptr<CallBase> &call, TelCallState nextState)
 {
     TELEPHONY_LOGW("UpdateCallState start");
@@ -1584,19 +1832,16 @@ int32_t CallStatusManager::UpdateCallState(sptr<CallBase> &call, TelCallState ne
     TELEPHONY_LOGI(
         "callIndex:%{public}d, callId:%{public}d, priorState:%{public}d, nextState:%{public}d, videoState:%{public}d",
         call->GetCallIndex(), call->GetCallID(), priorState, nextState, videoState);
-    if (call->GetCallType() == CallType::TYPE_SATELLITE) {
-        DelayedSingleton<SatelliteCallControl>::GetInstance()->
-            HandleSatelliteCallStateUpdate(call, priorState, nextState);
-    }
-    if (priorState == TelCallState::CALL_STATUS_INCOMING && nextState == TelCallState::CALL_STATUS_ACTIVE) {
-        DelayedSingleton<CallManagerHisysevent>::GetInstance()->JudgingAnswerTimeOut(
-            call->GetSlotId(), call->GetCallID(), static_cast<int32_t>(call->GetVideoStateType()));
-    }
+    UpdateCallStateOfSatellite(call, priorState, nextState);
+    JudgingAnswerTimeOut(call, priorState, nextState);
     int32_t ret = call->SetTelCallState(nextState);
     UpdateOneCallObjectByCallId(call->GetCallID(), nextState);
     if (ret != TELEPHONY_SUCCESS && ret != CALL_ERR_NOT_NEW_STATE) {
         TELEPHONY_LOGE("SetTelCallState failed");
         return TELEPHONY_ERR_LOCAL_PTR_NULL;
+    }
+    if (ret == CALL_ERR_NOT_NEW_STATE && call->GetTelCallState() != nextState) {
+        return CALL_ERR_NOT_NEW_STATE;
     }
     if (nextState == TelCallState::CALL_STATUS_DISCONNECTED) {
         time_t createTime = call->GetCallCreateTime();
@@ -1615,6 +1860,9 @@ int32_t CallStatusManager::UpdateCallState(sptr<CallBase> &call, TelCallState ne
         return CALL_ERR_PHONE_CALLSTATE_NOTIFY_FAILED;
     }
     SetVideoCallState(call, nextState);
+    if (GetVoipCallCountForRemoteControl() > 0) {
+        DelayedSingleton<BluetoothCallService>::GetInstance()->GetCallState();
+    }
     return TELEPHONY_SUCCESS;
 }
 
@@ -1635,7 +1883,14 @@ void CallStatusManager::SetVideoCallState(sptr<CallBase> &call, TelCallState nex
     VideoStateType videoState = call->GetVideoStateType();
     TELEPHONY_LOGI("nextVideoState:%{public}d, priorVideoState:%{public}d", videoState, priorVideoState_[slotId]);
     if (priorVideoState_[slotId] != videoState) {
-        audioControlManager->VideoStateUpdated(call, priorVideoState_[slotId], videoState);
+        auto audioControlManager = DelayedSingleton<AudioControlManager>::GetInstance();
+        if (audioControlManager != nullptr) {
+            audioControlManager->VideoStateUpdated(call, priorVideoState_[slotId], videoState);
+        }
+        auto antiFraudService = DelayedSingleton<AntiFraudService>::GetInstance();
+        if (antiFraudService != nullptr) {
+            antiFraudService->UpdateVideoState(priorVideoState_[slotId], videoState);
+        }
         priorVideoState_[slotId] = videoState;
     }
     if (nextState == TelCallState::CALL_STATUS_DISCONNECTED) {
@@ -1922,12 +2177,21 @@ sptr<CallBase> CallStatusManager::CreateNewCallByCallTypeEx(
             break;
         }
         case CallType::TYPE_BLUETOOTH: {
-            std::string macAddress = DelayedSingleton<BluetoothCallConnection>::GetInstance()->GetMacAddress();
+            std::string macAddress =
+                DelayedSingleton<BluetoothCallConnection>::GetInstance()->GetMacAddress(info.phoneIndex);
             if (dir == CallDirection::CALL_DIRECTION_OUT) {
-                callPtr = (std::make_unique<BluetoothCall>(paraInfo, extras, macAddress)).release();
+                callPtr = (std::make_unique<BluetoothCall>(paraInfo, extras, macAddress, info.phoneIndex)).release();
             } else {
-                callPtr = (std::make_unique<BluetoothCall>(paraInfo, macAddress)).release();
+                callPtr = (std::make_unique<BluetoothCall>(paraInfo, macAddress, info.phoneIndex)).release();
             }
+#ifdef CALL_MANAGER_CALL_TRANSFER
+            sptr<BluetoothCall> btCall = reinterpret_cast<BluetoothCall *>(callPtr.GetRefPtr());
+            if (CallManagerUtils::IsTransferCall(CallType::TYPE_BLUETOOTH)) {
+                TELEPHONY_LOGI("CallStatusManager::CreateNewCallByCallTypeEx, IsTransferCall");
+                btCall->SetIsTransferCall(true);
+                DelayedSingleton<BluetoothCallConnection>::GetInstance()->UpdateTransferCall(btCall);
+            }
+#endif
             break;
         }
         default:
@@ -1936,10 +2200,13 @@ sptr<CallBase> CallStatusManager::CreateNewCallByCallTypeEx(
     return callPtr;
 }
 
-bool CallStatusManager::ShouldRejectIncomingCall()
+bool CallStatusManager::ShouldRejectIncomingCall(sptr<CallBase> &call)
 {
     bool hasEcc = false;
     if (HasEmergencyCall(hasEcc) == TELEPHONY_SUCCESS && hasEcc) {
+        CallManagerHisysevent::ReportCallDropChrEvent(call->GetSlotId(), call->GetCallIndex(),
+            DROP_CALL_BY_EMC_CALL_EXIST);
+        call->SetApCauseReported(true);
         TELEPHONY_LOGI("HasEmergencyCall reject incoming call.");
         return true;
     }
@@ -1949,34 +2216,7 @@ bool CallStatusManager::ShouldRejectIncomingCall()
         return true;
     }
 #endif
-#ifdef CONFIG_FACTORY_VERSION
-    TELEPHONY_LOGI("ShouldRejectIncomingCall: CONFIG_FACTORY_VERSION is true");
     return false;
-#else
-
-    if (CallStatusManager::GetDevProvisioned() != DEVICE_PROVISION_VALID) {
-        TELEPHONY_LOGW("ShouldRejectIncomingCall: device_provisioned = 0");
-        return true;
-    }
-    auto datashareHelper = SettingsDataShareHelper::GetInstance();
-    std::string user_setup_complete {"1"};
-    std::vector<int> activedOsAccountIds;
-    OHOS::AccountSA::OsAccountManager::QueryActiveOsAccountIds(activedOsAccountIds);
-    if (activedOsAccountIds.empty()) {
-        TELEPHONY_LOGW("ShouldRejectIncomingCall: activedOsAccountIds is empty");
-        return false;
-    }
-    int userId = activedOsAccountIds[0];
-    OHOS::Uri uri_setup(
-        "datashare:///com.ohos.settingsdata/entry/settingsdata/USER_SETTINGSDATA_SECURE_"
-        + std::to_string(userId) + "?Proxy=true&key=user_setup_complete");
-    int resp_userSetup = datashareHelper->Query(uri_setup, "user_setup_complete", user_setup_complete);
-    if (resp_userSetup == TELEPHONY_SUCCESS && (user_setup_complete == "0" || user_setup_complete.empty())) {
-        TELEPHONY_LOGW("ShouldRejectIncomingCall: user_setup_complete = 0");
-        return true;
-    }
-    return false;
-#endif
 }
 
 bool CallStatusManager::ShouldBlockIncomingCall(const sptr<CallBase> &call, const CallDetailInfo &info)
@@ -2018,6 +2258,9 @@ bool CallStatusManager::ShouldBlockIncomingCall(const sptr<CallBase> &call, cons
         params.SetParam("blockReason", AAFwk::Integer::Box(blockReason));
         call->SetExtraParams(params);
         if (isBlock) {
+            CallManagerHisysevent::ReportCallDropChrEvent(call->GetSlotId(), call->GetCallIndex(),
+                DROP_CALL_BY_CALL_BLOCKING);
+            call->SetApCauseReported(true);
             return true;
         }
     }
@@ -2037,6 +2280,9 @@ bool CallStatusManager::HandleWatchCallDisposition(std::shared_ptr<SpamCallAdapt
     CallDisposition disposition = spamCallAdapterPtr->GetCallDisposition();
     if (disposition == CallDisposition::INTERCEPTED) {
         TELEPHONY_LOGI("reject call");
+        CallManagerHisysevent::ReportCallDropChrEvent(call->GetSlotId(), call->GetCallIndex(),
+            DROP_CALL_BY_WATCH_CALL_BLOCKING);
+        call->SetApCauseReported(true);
         return true;
     }
 
@@ -2153,6 +2399,7 @@ void CallStatusManager::PackParaInfo(
     paraInfo.extraParams.SetParam("name", AAFwk::String::Box(namePresentation == 0 ? info.name : ""));
     paraInfo.phoneOrWatch = info.phoneOrWatch;
     paraInfo.newCallUseBox = info.newCallUseBox;
+    paraInfo.phoneIndex = info.phoneIndex;
 }
 
 bool CallStatusManager::IsFocusModeOpen()
@@ -2182,7 +2429,7 @@ bool CallStatusManager::IsRejectCall(sptr<CallBase> &call, const CallDetailInfo 
 {
     int32_t state;
     DelayedSingleton<CallControlManager>::GetInstance()->GetVoIPCallState(state);
-    if (ShouldRejectIncomingCall() || state == (int32_t)CallStateToApp::CALL_STATE_RINGING) {
+    if (ShouldRejectIncomingCall(call) || state == static_cast<int32_t>(CallStateToApp::CALL_STATE_RINGING)) {
         CallManagerHisysevent::HiWriteBehaviorEventPhoneUE(
             CALL_INCOMING_REJECT_BY_SYSTEM, PNAMEID_KEY, KEY_CALL_MANAGER, PVERSIONID_KEY, "",
             ACTION_TYPE, REJECT_BY_OOBE);
@@ -2201,6 +2448,9 @@ bool CallStatusManager::IsRejectCall(sptr<CallBase> &call, const CallDetailInfo 
         int ret = Notification::NotificationHelper::IsNeedSilentInDoNotDisturbMode(info.phoneNum, 0);
         TELEPHONY_LOGI("IsNeedSilentInDoNotDisturbMode ret:%{public}d", ret);
         if (ret == 0) {
+            CallManagerHisysevent::ReportCallDropChrEvent(call->GetSlotId(), call->GetCallIndex(),
+                DROP_CALL_BY_FOCUS_MODE);
+            call->SetApCauseReported(true);
             CallManagerHisysevent::HiWriteBehaviorEventPhoneUE(
                 CALL_INCOMING_REJECT_BY_SYSTEM, PNAMEID_KEY, KEY_CALL_MANAGER, PVERSIONID_KEY, "",
                 ACTION_TYPE, REJECT_IN_FOCUSMODE);
@@ -2358,7 +2608,7 @@ void CallStatusManager::BtCallDialingHandle(sptr<CallBase> &call, const CallDeta
         call->SetPhoneOrWatchDial(static_cast<int32_t>(PhoneOrWatchDial::WATCH_DIAL));
         SetBtCallDialByPhone(call, false);
     } else {
-        call = GetOneCallObjectByIndexSlotIdAndCallType(info.index, info.accountId, info.callType);
+        call = GetOneCallObjectByIndexSlotIdAndCallType(info.index, info.accountId, info.callType, info.phoneIndex);
         if (call != nullptr) {
             call->SetPhoneOrWatchDial(static_cast<int32_t>(PhoneOrWatchDial::PHONE_DIAL));
             SetBtCallDialByPhone(call, true);
@@ -2588,7 +2838,8 @@ int32_t CallStatusManager::RefreshOldCall(const CallDetailInfo &info, bool &isEx
     if (initCall != nullptr) {
         DealFailDial(initCall);
     }
-    sptr<CallBase> call = GetOneCallObjectByIndexSlotIdAndCallType(info.index, info.accountId, info.callType);
+    sptr<CallBase> call = GetOneCallObjectByIndexSlotIdAndCallType(info.index, info.accountId, info.callType,
+        info.phoneIndex);
     if (call == nullptr) {
         isExistedOldCall = false;
         return TELEPHONY_SUCCESS;
@@ -2686,7 +2937,7 @@ bool CallStatusManager::RefreshDialingStateByOtherState(sptr<CallBase> &call, co
     DialingHandle(tempInfo);
     HandleDsdaInfo(info.accountId);
     DelayedSingleton<BluetoothCallService>::GetInstance()->GetCallState();
-    call = GetOneCallObjectByIndexSlotIdAndCallType(info.index, info.accountId, info.callType);
+    call = GetOneCallObjectByIndexSlotIdAndCallType(info.index, info.accountId, info.callType, info.phoneIndex);
     if (call == nullptr) {
         TELEPHONY_LOGE("after recalling dialingHandle, call still is nullptr!");
         return false;
@@ -2694,28 +2945,9 @@ bool CallStatusManager::RefreshDialingStateByOtherState(sptr<CallBase> &call, co
     return true;
 }
 
-void OOBEStatusObserver::OnChange()
-{
-    TELEPHONY_LOGE("OOBEStatusObserver::OnChange enter");
-    CallStatusManager::UpdateDevProvisioned();
-}
-
-void CallStatusManager::RegisterObserver()
-{
-    if (oobeStatusObserver_ != nullptr) {
-        return;
-    }
-    oobeStatusObserver_ = new OOBEStatusObserver();
-    OHOS::Uri OOBEStatusUri(SettingsDataShareHelper::SETTINGS_DATASHARE_URI + "&key=device_provisioned");
-    auto helper = DelayedSingleton<SettingsDataShareHelper>().GetInstance();
-    if (!helper->RegisterToDataShare(OOBEStatusUri, oobeStatusObserver_)) {
-        TELEPHONY_LOGE("RegisterObserver failed");
-    }
-}
-
 int32_t CallStatusManager::GetDevProvisioned()
 {
-    if (deviceProvisioned_ == DEVICE_PROVISION_UNDEF) {
+    if (deviceProvisioned_ != DEVICE_PROVISION_VALID) {
         UpdateDevProvisioned();
     }
     return deviceProvisioned_;
@@ -2723,6 +2955,11 @@ int32_t CallStatusManager::GetDevProvisioned()
 
 void CallStatusManager::UpdateDevProvisioned()
 {
+#ifdef CONFIG_FACTORY_VERSION
+    TELEPHONY_LOGI("UpdateDevProvisioned: CONFIG_FACTORY_VERSION is true");
+    deviceProvisioned_ = DEVICE_PROVISION_VALID;
+    return;
+#else
     auto datashareHelper = SettingsDataShareHelper::GetInstance();
     if (datashareHelper == nullptr) {
         TELEPHONY_LOGE("datashareHelper is null");
@@ -2740,6 +2977,54 @@ void CallStatusManager::UpdateDevProvisioned()
             deviceProvisioned_ = DEVICE_PROVISION_VALID;
         }
     }
+#endif
+}
+
+void CallStatusManager::ResetUserSetupCompleteValue()
+{
+    userSetupComplete_ = DEVICE_PROVISION_UNDEF;
+}
+ 
+int32_t CallStatusManager::GetDevUserSetupCompleteValue()
+{
+    if (userSetupComplete_ != DEVICE_PROVISION_VALID) {
+        UpdateUserSetupCompleteValue();
+    }
+    return userSetupComplete_;
+}
+ 
+void CallStatusManager::UpdateUserSetupCompleteValue()
+{
+#ifdef CONFIG_FACTORY_VERSION
+    userSetupComplete_ = DEVICE_PROVISION_VALID;
+    return;
+#else
+    auto datashareHelper = SettingsDataShareHelper::GetInstance();
+    if (datashareHelper == nullptr) {
+        TELEPHONY_LOGE("datashareHelper is null");
+        return;
+    }
+ 
+    std::string userSetupComplete {"1"};
+    std::vector<int> activedOsAccountIds;
+    OHOS::AccountSA::OsAccountManager::QueryActiveOsAccountIds(activedOsAccountIds);
+    if (activedOsAccountIds.empty()) {
+        TELEPHONY_LOGW("UpdateUserSetupCompleteValue: activedOsAccountIds is empty");
+        userSetupComplete_ = DEVICE_PROVISION_VALID;
+        return;
+    }
+    int userId = activedOsAccountIds[0];
+    OHOS::Uri uri_setup(
+        "datashare:///com.ohos.settingsdata/entry/settingsdata/USER_SETTINGSDATA_SECURE_"
+        + std::to_string(userId) + "?Proxy=true&key=user_setup_complete");
+    TELEPHONY_LOGI("UpdateUserSetupCompleteValue userSetupComplete = %{public}s", userSetupComplete.c_str());
+    int resp = datashareHelper->Query(uri_setup, "user_setup_complete", userSetupComplete);
+    if (resp == TELEPHONY_SUCCESS && (userSetupComplete == "0" || userSetupComplete.empty())) {
+        userSetupComplete_ = DEVICE_PROVISION_INVALID;
+    } else {
+        userSetupComplete_ = DEVICE_PROVISION_VALID;
+    }
+#endif
 }
 
 void CallStatusManager::PackVoipCallInfo(DialParaInfo &paraInfo, const CallDetailInfo &info)

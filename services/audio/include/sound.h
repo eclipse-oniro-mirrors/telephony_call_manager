@@ -38,7 +38,7 @@ public:
     Sound();
     virtual ~Sound();
     void Init();
-    int32_t Play();
+    int32_t Play(const AudioStandard::StreamUsage streamUsage);
     int32_t Stop();
     void ReleaseRenderer();
 

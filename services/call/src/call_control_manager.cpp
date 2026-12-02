@@ -37,7 +37,6 @@
 #include "cellular_call_connection.h"
 #include "common_type.h"
 #include "ims_call.h"
-#include "incoming_flash_reminder.h"
 #include "iservice_registry.h"
 #include "reject_call_sms.h"
 #include "report_call_info_handler.h"
@@ -48,6 +47,8 @@
 #include "distributed_call_manager.h"
 #include "call_superprivacy_control_manager.h"
 #include "call_voice_assistant_manager.h"
+#include "accessibility_config.h"
+#include "accessibility_def.h"
 #ifdef SUPPORT_DSOFTBUS
 #include "interoperable_communication_manager.h"
 #include "distributed_communication_manager.h"
@@ -60,6 +61,12 @@
 #ifdef NOT_SUPPORT_MULTICALL
 #include "core_service_client.h"
 #endif
+
+#ifdef CALL_MANAGER_CALL_TRANSFER
+#include "bluetooth_call.h"
+#include "bluetooth_call_connection.h"
+#endif
+
 namespace OHOS {
 namespace Telephony {
 std::atomic<bool> CallControlManager::alarmSeted_ = false;
@@ -70,6 +77,8 @@ static const int32_t SATCOMM_UID = 1096;
 static const int32_t THERMAL_UID = 5528;
 static const int32_t CRITICAL_THERMAL_LEVEL = 4;
 #endif
+bool CallControlManager::isWearableDevice_ = false;
+constexpr char DEVICE_TYPE_WEARABLE[] = "wearable";
 using namespace OHOS::EventFwk;
 CallControlManager::CallControlManager()
     : callStateListenerPtr_(nullptr), CallRequestHandlerPtr_(nullptr), incomingCallWakeup_(nullptr),
@@ -100,8 +109,14 @@ bool CallControlManager::Init()
     }
     DelayedSingleton<AudioControlManager>::GetInstance()->Init();
     CallStateObserve();
-    DelayedSingleton<CallSuperPrivacyControlManager>::GetInstance()->RegisterSuperPrivacyMode();
+    auto callSuperPrivacyControlManager = DelayedSingleton<CallSuperPrivacyControlManager>::GetInstance();
+    if (callSuperPrivacyControlManager != nullptr) {
+        callSuperPrivacyControlManager->RegisterSuperPrivacyPolicy();
+    }
     DelayedSingleton<CallStateReportProxy>::GetInstance()->UpdateCallStateForVoIPOrRestart();
+    CallManagerHisysevent::InitTelephonyExtWrapper();
+    std::string deviceType = CallManagerUtils::GetSystemParameter("const.product.devicetype", "");
+    isWearableDevice_ = (deviceType == DEVICE_TYPE_WEARABLE);
     return true;
 }
 
@@ -117,11 +132,16 @@ void CallControlManager::UnInit()
     UnregisterAppStateObserver();
     UnRegisterObserver();
     DelayedSingleton<AudioControlManager>::GetInstance()->UnInit();
+    CallManagerHisysevent::DeInitTelephonyExtWrapper();
 }
 
 void CallControlManager::ReportPhoneUEInSuperPrivacy(const std::string &eventName)
 {
-    if (DelayedSingleton<CallSuperPrivacyControlManager>::GetInstance()->GetCurrentIsSuperPrivacyMode()) {
+    auto callSuperPrivacyControlManager = DelayedSingleton<CallSuperPrivacyControlManager>::GetInstance();
+    if (callSuperPrivacyControlManager == nullptr) {
+        return;
+    }
+    if (!callSuperPrivacyControlManager->CanCallWithSuperPrivacyPolicy()) {
         CallManagerHisysevent::HiWriteBehaviorEventPhoneUE(
             eventName, PNAMEID_KEY, KEY_CALL_MANAGER, PVERSIONID_KEY, "");
     }
@@ -225,6 +245,7 @@ void CallControlManager::PackageDialInformation(AppExecFwk::PacMap &extras, std:
     dialSrcInfo_.bundleName = extras.GetStringValue("bundleName");
     dialSrcInfo_.isCustomAccessibility = extras.GetBooleanValue("isCustomAccessibility", false);
     dialSrcInfo_.token = extras.GetStringValue("token");
+    dialSrcInfo_.phoneIndex = extras.GetIntValue("phoneIndex");
     extras_.Clear();
     extras_ = extras;
 }
@@ -257,6 +278,11 @@ int32_t CallControlManager::AnswerCall(int32_t callId, int32_t videoState, bool 
     if (call == nullptr) {
         return TELEPHONY_ERR_LOCAL_PTR_NULL;
     }
+
+#ifdef CALL_MANAGER_CALL_TRANSFER
+    ProcessTransferCall(callId, call);
+#endif
+
     auto ringCallId = call->GetCallID();
     call->SetAnsweredCall(true);
     ReportPhoneUEInSuperPrivacy(CALL_ANSWER_IN_SUPER_PRIVACY);
@@ -297,14 +323,18 @@ int32_t CallControlManager::HandlerAnswerCall(int32_t callId, int32_t videoState
     }
     return TELEPHONY_SUCCESS;
 }
+
 bool CallControlManager::CurrentIsSuperPrivacyMode(int32_t callId, int32_t videoState)
 {
-    bool currentIsSuperPrivacyMode = DelayedSingleton<CallSuperPrivacyControlManager>::GetInstance()->
-        GetCurrentIsSuperPrivacyMode();
-    TELEPHONY_LOGI("call policy answer currentIsSuperPrivacyMode:%{public}d", currentIsSuperPrivacyMode);
-    if (currentIsSuperPrivacyMode) {
+    auto callSuperPrivacyControlManager = DelayedSingleton<CallSuperPrivacyControlManager>::GetInstance();
+    if (callSuperPrivacyControlManager == nullptr) {
+        return false;
+    }
+    bool canCallWithPrivacyPolicy = callSuperPrivacyControlManager->CanCallWithSuperPrivacyPolicy();
+    if (!canCallWithPrivacyPolicy) {
+        TELEPHONY_LOGI("can't answer directly, need dialog");
         DelayedSingleton<AudioControlManager>::GetInstance()->MuteRinger();
-        DelayedSingleton<CallDialog>::GetInstance()->DialogConnectAnswerPrivpacyModeExtension("SUPER_PRIVACY_MODE",
+        DelayedSingleton<CallDialog>::GetInstance()->DialogConnectAnswerPrivacyModeExtension("SUPER_PRIVACY_MODE",
             callId, videoState, true);
         return true;
     }
@@ -370,7 +400,8 @@ int32_t CallControlManager::CarrierAndVoipConflictProcess(int32_t callId, TelCal
     return TELEPHONY_SUCCESS;
 }
 
-int32_t CallControlManager::RejectCall(int32_t callId, bool rejectWithMessage, std::u16string textMessage)
+int32_t CallControlManager::RejectCall(int32_t callId, bool rejectWithMessage, std::u16string textMessage,
+                                       RejectType rejectType)
 {
     if (CallRequestHandlerPtr_ == nullptr) {
         return TELEPHONY_ERR_LOCAL_PTR_NULL;
@@ -402,6 +433,16 @@ int32_t CallControlManager::RejectCall(int32_t callId, bool rejectWithMessage, s
     if (ret != TELEPHONY_SUCCESS) {
         TELEPHONY_LOGE("RejectCall failed!");
         return ret;
+    }
+    if (rejectType == RejectType::CALL_REJECT_MISSED_CALL) {
+        sptr<CallBase> call = GetOneCallObject(callId);
+        if (call != nullptr) {
+            TELEPHONY_LOGI("reject call and mark it as missed call");
+            call->SetRejectType(rejectType);
+            if (missedCallNotification_ != nullptr) {
+                missedCallNotification_->PublishMissedCallEvent(call);
+            }
+        }
     }
     CallManagerHisysevent::WriteVoipCallStatisticalEvent(callId, "MtBannerReject");
     ReportPhoneUEInSuperPrivacy(CALL_REJECT_IN_SUPER_PRIVACY);
@@ -617,6 +658,13 @@ bool CallControlManager::NotifyNewCallCreated(sptr<CallBase> &callObjectPtr)
         TELEPHONY_LOGE("callObjectPtr is null!");
         return false;
     }
+#ifdef CALL_MANAGER_CALL_TRANSFER
+    bool isForbidden = false;
+    HandleTransferCallReportInfo(callObjectPtr, isForbidden);
+    if (isForbidden) {
+        return true;
+    }
+#endif
     if (callStateListenerPtr_ != nullptr) {
         callStateListenerPtr_->NewCallCreated(callObjectPtr);
     }
@@ -632,6 +680,49 @@ bool CallControlManager::NotifyCallDestroyed(const DisconnectedDetails &details)
     return false;
 }
 
+#ifdef CALL_MANAGER_CALL_TRANSFER
+void CallControlManager::ProcessTransferCall(int32_t callId, const sptr<CallBase> answerCall)
+{
+    sptr<CallBase> call = GetOtherBtTransferCall(callId);
+    if (call == nullptr) {
+        return;
+    }
+
+    TelCallState state = call->GetTelCallState();
+    TELEPHONY_LOGI("CallControlManager::ProcessTransferCall, state=%{public}d", state);
+    if (state == TelCallState::CALL_STATUS_INCOMING) {
+        RejectCall(call->GetCallID(), true, u"TransferCallConflict");
+    } else {
+        HangUpCall(call->GetCallID());
+    }
+
+    if (!answerCall->IsTransferCall()) {
+        auto audioControlManager = DelayedSingleton<AudioControlManager>::GetInstance();
+        audioControlManager->StopSoundtone();
+        audioControlManager->PlaySoundtone(answerCall);
+    }
+}
+
+void CallControlManager::HandleTransferCallReportInfo(const sptr<CallBase> &call, bool &isForbidden)
+{
+    if (call == nullptr || call->GetCallType() != CallType::TYPE_BLUETOOTH) {
+        return;
+    }
+
+    sptr<BluetoothCall> btCall = reinterpret_cast<BluetoothCall *>(call.GetRefPtr());
+    if (!btCall->IsTransferCall()) {
+        return;
+    }
+
+    DelayedSingleton<BluetoothCallConnection>::GetInstance()->NotifyTransferCall(btCall);
+    if (!btCall->IsTransferCallAllow()) {
+        isForbidden = true;
+        TELEPHONY_LOGI("CallControlManager::HandleTransferCallReportInfo not allow transfer call");
+        return;
+    }
+}
+#endif
+
 bool CallControlManager::NotifyCallStateUpdated(
     sptr<CallBase> &callObjectPtr, TelCallState priorState, TelCallState nextState)
 {
@@ -639,6 +730,16 @@ bool CallControlManager::NotifyCallStateUpdated(
         TELEPHONY_LOGE("NotifyCallStateUpdated null ptr!");
         return false;
     }
+
+    #ifdef CALL_MANAGER_CALL_TRANSFER
+    bool isForbidden = false;
+    HandleTransferCallReportInfo(callObjectPtr, isForbidden);
+    if (isForbidden) {
+        TELEPHONY_LOGI("CallControlManager::NotifyCallStateUpdated ignore transfer call");
+        return true;
+    }
+#endif
+
     HILOG_COMM_INFO("NotifyCallStateUpdated priorState:%{public}d,nextState:%{public}d", priorState, nextState);
     callStateListenerPtr_->CallStateUpdated(callObjectPtr, priorState, nextState);
     if (callObjectPtr->GetCallType() == CallType::TYPE_VOIP) {
@@ -694,6 +795,16 @@ bool CallControlManager::NotifyIncomingCallAnswered(sptr<CallBase> &callObjectPt
     if (callObjectPtr == nullptr) {
         return false;
     }
+
+#ifdef CALL_MANAGER_CALL_TRANSFER
+    bool isForbidden = false;
+    HandleTransferCallReportInfo(callObjectPtr, isForbidden);
+    if (isForbidden) {
+        TELEPHONY_LOGI("CallControlManager::NotifyIncomingCallAnswered ignore transfer call");
+        return true;
+    }
+#endif
+
     if (callStateListenerPtr_ != nullptr) {
         callStateListenerPtr_->IncomingCallActivated(callObjectPtr);
         return true;
@@ -707,6 +818,16 @@ bool CallControlManager::NotifyIncomingCallRejected(
     if (callObjectPtr == nullptr) {
         return false;
     }
+
+#ifdef CALL_MANAGER_CALL_TRANSFER
+    bool isForbidden = false;
+    HandleTransferCallReportInfo(callObjectPtr, isForbidden);
+    if (isForbidden) {
+        TELEPHONY_LOGI("CallControlManager::NotifyIncomingCallRejected ignore transfer call");
+        return true;
+    }
+#endif
+
     if (callStateListenerPtr_ != nullptr) {
         callStateListenerPtr_->IncomingCallHungUp(callObjectPtr, isSendSms, content);
         return true;
@@ -847,7 +968,8 @@ int32_t CallControlManager::SetCallRestrictionPassword(
     }
 }
 
-int32_t CallControlManager::GetCallTransferInfo(int32_t slotId, CallTransferType type)
+int32_t CallControlManager::GetCallTransferInfo(int32_t slotId, CallTransferType type,
+    bool isIncludeCallForwardingNumber)
 {
     int32_t ret = CallPolicy::GetCallTransferInfoPolicy(slotId);
     if (ret != TELEPHONY_SUCCESS) {
@@ -855,7 +977,7 @@ int32_t CallControlManager::GetCallTransferInfo(int32_t slotId, CallTransferType
         return ret;
     }
     if (callSettingManagerPtr_ != nullptr) {
-        return callSettingManagerPtr_->GetCallTransferInfo(slotId, type);
+        return callSettingManagerPtr_->GetCallTransferInfo(slotId, type, isIncludeCallForwardingNumber);
     } else {
         return TELEPHONY_ERR_LOCAL_PTR_NULL;
     }
@@ -1483,8 +1605,8 @@ void CallControlManager::HandleVoipIncoming(int32_t &numActive, int32_t callId, 
     }
     NotifyVoipCallStateUpdated(info, TelCallState::CALL_STATUS_INCOMING, TelCallState::CALL_STATUS_INCOMING);
     AddOneVoipCallObject(info);
-    bool res = DelayedSingleton<AudioDeviceManager>::GetInstance()->SetVirtualCall(false);
-    TELEPHONY_LOGI("SetVirtualCall res: %{public}d.", res);
+    bool res = DelayedSingleton<AudioControlManager>::GetInstance()->SetRemoteControlEnable(true);
+    TELEPHONY_LOGI("SetRemoteControlEnable res: %{public}d.", res);
 }
 
 int32_t CallControlManager::HandleVoipDisconnected(int32_t &numActive, int32_t numHeld, int32_t callId,
@@ -1502,18 +1624,28 @@ int32_t CallControlManager::HandleVoipDisconnected(int32_t &numActive, int32_t n
         SendBtCallState(numActive, numHeld, state, phoneNumber);
     int32_t carrierCallId = ERR_ID;
     IsCallExist(TelCallState::CALL_STATUS_WAITING, carrierCallId);
-    bool res = DelayedSingleton<AudioDeviceManager>::GetInstance()->SetVirtualCall(true);
-    TELEPHONY_LOGI("SetVirtualCall res: %{public}d.", res);
+    bool res = DelayedSingleton<AudioControlManager>::GetInstance()->SetRemoteControlEnable(false);
+    TELEPHONY_LOGI("SetRemoteControlEnable res: %{public}d.", res);
     if (carrierCallId != ERR_ID) {
         TELEPHONY_LOGI("SetVoIPCallInfo handle cs call sucessed");
         sptr<CallBase> call = GetOneCallObject(carrierCallId);
         if (call != nullptr) {
+            ResumeWaitingToRinging(numActive, numHeld);
             return DelayedSingleton<BluetoothCallManager>::GetInstance()->
                 SendBtCallState(0, 0, (int32_t)TelCallState::CALL_STATUS_INCOMING, call->GetAccountNumber());
         }
     }
     return DelayedSingleton<BluetoothCallManager>::GetInstance()->
         SendBtCallState(numActive, numHeld, (int32_t)TelCallState::CALL_STATUS_IDLE, "");
+}
+
+void CallControlManager::ResumeWaitingToRinging(int32_t numActive, int32_t numHeld)
+{
+    int32_t numWaiting = GetCallNum(TelCallState::CALL_STATUS_WAITING, false);
+    if (numWaiting == 1 && numActive == 0 && numHeld == 0) {
+        DelayedSingleton<AudioControlManager>::GetInstance()->StopWaitingTone();
+        DelayedSingleton<AudioControlManager>::GetInstance()->PlayRingtone();
+    }
 }
 
 void CallControlManager::HandleVoipDialing(int32_t callId, const std::string &phoneNumber)
@@ -1527,8 +1659,8 @@ void CallControlManager::HandleVoipDialing(int32_t callId, const std::string &ph
     info.callDirection = CallDirection::CALL_DIRECTION_OUT;
     AddOneVoipCallObject(info);
     NotifyVoipCallStateUpdated(info, TelCallState::CALL_STATUS_DIALING, TelCallState::CALL_STATUS_DIALING);
-    bool res = DelayedSingleton<AudioDeviceManager>::GetInstance()->SetVirtualCall(false);
-    TELEPHONY_LOGI("SetVirtualCall res = %{public}d.", res);
+    bool res = DelayedSingleton<AudioControlManager>::GetInstance()->SetRemoteControlEnable(true);
+    TELEPHONY_LOGI("SetRemoteControlEnable res = %{public}d.", res);
 }
 
 void CallControlManager::HandleVoipAlerting(int32_t callId, const std::string &phoneNumber)
@@ -1549,8 +1681,8 @@ void CallControlManager::HandleVoipAlerting(int32_t callId, const std::string &p
         info.callDirection = CallDirection::CALL_DIRECTION_OUT;
         AddOneVoipCallObject(info);
         NotifyVoipCallStateUpdated(info, TelCallState::CALL_STATUS_DIALING, TelCallState::CALL_STATUS_DIALING);
-        bool res = DelayedSingleton<AudioDeviceManager>::GetInstance()->SetVirtualCall(false);
-        TELEPHONY_LOGI("SetVirtualCall res = %{public}d.", res);
+        bool res = DelayedSingleton<AudioControlManager>::GetInstance()->SetRemoteControlEnable(true);
+        TELEPHONY_LOGI("SetRemoteControlEnable res = %{public}d.", res);
     }
 }
 
@@ -1638,6 +1770,18 @@ int32_t CallControlManager::GetVoIPCallState(int32_t &state)
 {
     state = (int32_t)VoIPCallState_;
     return TELEPHONY_SUCCESS;
+}
+
+int32_t CallControlManager::GetVoipCallState()
+{
+    CallStateToApp callState = CallStateToApp::CALL_STATE_IDLE;
+    if (CallObjectManager::HasVoipCallExist()) {
+        callState = CallStateToApp::CALL_STATE_OFFHOOK;
+        if (CallObjectManager::IsCallExist(CallType::TYPE_VOIP, TelCallState::CALL_STATUS_INCOMING)) {
+            callState = CallStateToApp::CALL_STATE_RINGING;
+        }
+    }
+    return static_cast<int32_t>(callState);
 }
 
 void CallControlManager::CallStateObserve()
@@ -1766,6 +1910,7 @@ void CallControlManager::DisconnectAllCalls(bool isIncludeEmergencyCall, bool is
         if (call->GetCallType() == CallType::TYPE_BLUETOOTH) {
             continue;
         }
+        int32_t callDropCause = DROP_CALL_BY_POWER_OFF;
         if (call->GetCallRunningState() == CallRunningState::CALL_RUNNING_STATE_RINGING) {
             ret = RejectCall(call->GetCallID(), false, Str8ToStr16(""));
         } else {
@@ -1774,9 +1919,14 @@ void CallControlManager::DisconnectAllCalls(bool isIncludeEmergencyCall, bool is
                 TELEPHONY_LOGI("Emergency call in progress, skipping thermal action");
                 continue;
             }
+            if (isFromThermalProtection) {
+                callDropCause = DROP_CALL_BY_THERMAL_PROTECTION;
+            }
 #endif
             ret = HangUpCall(call->GetCallID());
         }
+        CallManagerHisysevent::ReportCallDropChrEvent(call->GetSlotId(), call->GetCallIndex(), callDropCause);
+        call->SetApCauseReported(true);
         if (ret == TELEPHONY_SUCCESS) {
             TELEPHONY_LOGI("one call is disconnected. call state: %{public}d, callId: %{public}d",
                 call->GetCallRunningState(), call->GetCallID());
@@ -2046,7 +2196,8 @@ bool CallControlManager::HangUpOtherCall(int32_t answerCallId)
         if (config.boolValue.find("support_multi_calls_bool") != config.boolValue.end()) {
             isSupportCallHold = config.boolValue["support_multi_calls_bool"];
         }
-        if (!isSupportCallHold || CallObjectManager::HasBtCallWithDifferentNumber(answerCall->GetAccountNumber())) {
+        if (!isSupportCallHold || CallObjectManager::HasBtCallWithDifferentNumber(answerCall->GetAccountNumber()) ||
+            CallObjectManager::HasRttCall()) {
             HangUpOtherCallByAnswerCallID(answerCallId, true);
             return true;
         }
@@ -2079,6 +2230,7 @@ void CallControlManager::HangUpOtherCallByAnswerCallID(int32_t answerCallId, boo
             if (ret != TELEPHONY_SUCCESS) {
                 TELEPHONY_LOGE("HangUpCall fail callid=%{public}d", callId);
             }
+            CallManagerHisysevent::ReportCallDropChrEvent(callId, DROP_CALL_BY_MULTI_CALL_REJECT);
         } else if (telCallState == TelCallState::CALL_STATUS_INCOMING ||
             telCallState == TelCallState::CALL_STATUS_WAITING) {
             TELEPHONY_LOGI("RejectCall callid=%{public}d", callId);
@@ -2184,6 +2336,7 @@ void CallControlManager::PreloadCallUi(bool enable, int32_t callingPid)
     std::string identity = IPCSkeleton::ResetCallingIdentity();
     if (enable) {
         if (it != preloadedCallUiRequestPids_.end()) {
+            IPCSkeleton::SetCallingIdentity(identity);
             return;
         }
         TELEPHONY_LOGI("PreloadCallUi pid: %{public}d", callingPid);
@@ -2192,6 +2345,7 @@ void CallControlManager::PreloadCallUi(bool enable, int32_t callingPid)
         ConnectCallUiService(enable);
     } else {
         if (it == preloadedCallUiRequestPids_.end()) {
+            IPCSkeleton::SetCallingIdentity(identity);
             return;
         }
         preloadedCallUiRequestPids_.erase(it);
@@ -2216,38 +2370,37 @@ void CallControlManager::UnregisterAppStateObserver()
 
 void CallControlManager::StartFlashRemind()
 {
-    std::lock_guard<ffrt::mutex> lock(reminderMutex_);
-    if (incomingFlashReminder_ == nullptr) {
-        auto runner = AppExecFwk::EventRunner::Create("handler_incoming_flash_reminder");
-        incomingFlashReminder_ = std::make_shared<IncomingFlashReminder>(runner,
-            []() {
-                TELEPHONY_LOGI("clear flash reminder");
-                DelayedSingleton<CallControlManager>::GetInstance()->ClearFlashReminder();
-            }
-        );
+    Accessibility::BlinkResultCode blinkResult = Accessibility::BlinkResultCode::BLINK_SUCCESS;
+    Accessibility::RetError ret =
+        AccessibilityConfig::AccessibilityConfig::GetInstance().StartBlinking(
+            static_cast<int32_t>(Accessibility::BlinkingMode::CONTINUOUS_BLINK),
+            static_cast<int32_t>(Accessibility::BlinkingScenario::CALL), blinkResult);
+    TELEPHONY_LOGI("StartFlashRemind ret=%{public}d, blinkResult=%{public}d",
+        static_cast<int32_t>(ret), static_cast<int32_t>(blinkResult));
+}
+
+void CallControlManager::SetRegMmiCodeCallbackState(bool isReg)
+{
+    auto callAbilityReportProxy = DelayedSingleton<CallAbilityReportProxy>::GetInstance();
+    if (callAbilityReportProxy != nullptr) {
+        callAbilityReportProxy->SetRegMmiCodeCallbackState(isReg);
     }
-    incomingFlashReminder_->StartFlashRemind();
 }
 
 void CallControlManager::StopFlashRemind()
 {
-    std::lock_guard<ffrt::mutex> lock(reminderMutex_);
-    if (incomingFlashReminder_ == nullptr) {
-        return;
-    }
-    incomingFlashReminder_->StopFlashRemind();
+    Accessibility::BlinkResultCode blinkResult = Accessibility::BlinkResultCode::BLINK_SUCCESS;
+    Accessibility::RetError ret =
+        AccessibilityConfig::AccessibilityConfig::GetInstance().StopBlinking(
+            static_cast<int32_t>(Accessibility::BlinkingMode::CONTINUOUS_BLINK),
+            static_cast<int32_t>(Accessibility::BlinkingScenario::CALL), blinkResult);
+    TELEPHONY_LOGI("StopFlashRemind ret=%{public}d, blinkResult=%{public}d",
+        static_cast<int32_t>(ret), static_cast<int32_t>(blinkResult));
 }
 
-void CallControlManager::ClearFlashReminder()
+bool CallControlManager::SetRemoteControlEnable(bool isRemoteControlEnable)
 {
-    std::lock_guard<ffrt::mutex> lock(reminderMutex_);
-    incomingFlashReminder_ = nullptr;
-}
-
-bool CallControlManager::SetVirtualCall(bool isVirtual)
-{
-    TELEPHONY_LOGI("Virtualcall SetVirtualCall: %{public}d.", isVirtual);
-    return DelayedSingleton<AudioDeviceManager>::GetInstance()->SetVirtualCall(isVirtual);
+    return DelayedSingleton<AudioControlManager>::GetInstance()->SetRemoteControlEnable(isRemoteControlEnable);
 }
 
 void CallControlManager::SetReduceRingToneVolume(bool reduceRingToneVolume)
@@ -2281,6 +2434,7 @@ bool CallControlManager::EndCall()
                 call->GetCallType() == CallType::TYPE_VOIP) {
                 continue;
             }
+            CallManagerHisysevent::ReportCallDropChrEvent(callId, DROP_CALL_BY_EXTERNAL_INVOCATION);
             if (state == CallRunningState::CALL_RUNNING_STATE_RINGING) {
                 ret = RejectCall(callId, false, Str8ToStr16(""));
             } else {
@@ -2347,7 +2501,7 @@ void CallControlManager::RefreshRttManager(const CallDetailInfo &callInfo)
         return;
     }
     sptr<CallBase> currCall = CallObjectManager::GetOneCallObjectByIndexSlotIdAndCallType(
-        callInfo.index, callInfo.accountId, callInfo.callType);
+        callInfo.index, callInfo.accountId, callInfo.callType, callInfo.phoneIndex);
     if (currCall == nullptr) {
         TELEPHONY_LOGE("cannot RefreshRttManager currCall is nullptr.");
         return;
@@ -2395,7 +2549,7 @@ void CallControlManager::HandleThermalLevelChange(int32_t level)
         TELEPHONY_LOGI("No active call exists");
         return;
     }
-    DisconnectAllCalls(false);
+    DisconnectAllCalls(false, true);
     TELEPHONY_LOGI("Terminating all calls due to thermal level");
 }
 
@@ -2412,5 +2566,10 @@ bool CallControlManager::IsThermalProtectionRequired()
     return (thermalLevel_ >= CRITICAL_THERMAL_LEVEL);
 }
 #endif
+
+bool CallControlManager::GetIsWearableDevice()
+{
+    return isWearableDevice_;
+}
 } // namespace Telephony
 } // namespace OHOS

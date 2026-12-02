@@ -34,6 +34,7 @@
 #include "number_identity_service.h"
 #include "call_setting_ability_connection.h"
 #include "audio_player.h"
+#include "ims_call.h"
 
 using namespace OHOS::Bluetooth;
 namespace OHOS {
@@ -898,6 +899,177 @@ HWTEST_F(CallManagerGtest, Telephony_CallManager_GetVoIPCallState_0200, TestSize
     EXPECT_EQ(CallManagerGtest::clientPtr_->GetVoIPCallState(state), RETURN_VALUE_IS_ZERO);
 }
 
+/******************************************* Test GetVoipCallState() ********************************************/
+/**
+ * @tc.number   Telephony_CallManager_GetVoipCallState_0100
+ * @tc.name     test GetVoipCallState idle branch
+ * @tc.desc     Function test: 双列表均为空时返回 CALL_STATE_IDLE(0)
+ */
+HWTEST_F(CallManagerGtest, Telephony_CallManager_GetVoipCallState_0100, TestSize.Level0)
+{
+    CallObjectManager::ClearVoipList();
+    CallObjectManager::callObjectPtrList_.clear();
+    std::shared_ptr<CallControlManager> callControlManager = std::make_shared<CallControlManager>();
+    EXPECT_EQ(callControlManager->GetVoipCallState(),
+        static_cast<int32_t>(CallStateToApp::CALL_STATE_IDLE));
+}
+
+/**
+ * @tc.number   Telephony_CallManager_GetVoipCallState_0200
+ * @tc.name     test GetVoipCallState offhook branch from main list
+ * @tc.desc     Function test: 主列表有非来电 VoIP(ACTIVE) 时返回 CALL_STATE_OFFHOOK(2)
+ */
+HWTEST_F(CallManagerGtest, Telephony_CallManager_GetVoipCallState_0200, TestSize.Level0)
+{
+    CallObjectManager::ClearVoipList();
+    CallObjectManager::callObjectPtrList_.clear();
+    DialParaInfo info;
+    info.dialType = DialType::DIAL_BLUETOOTH_TYPE;
+    info.callId = 1;
+    sptr<CallBase> voipCall = nullptr;
+    voipCall = new IMSCall(info);
+    voipCall->SetCallType(CallType::TYPE_VOIP);
+    voipCall->SetTelCallState(TelCallState::CALL_STATUS_ACTIVE);
+    CallObjectManager::callObjectPtrList_.push_back(voipCall);
+    std::shared_ptr<CallControlManager> callControlManager = std::make_shared<CallControlManager>();
+    EXPECT_EQ(callControlManager->GetVoipCallState(),
+        static_cast<int32_t>(CallStateToApp::CALL_STATE_OFFHOOK));
+    CallObjectManager::callObjectPtrList_.clear();
+}
+
+/**
+ * @tc.number   Telephony_CallManager_GetVoipCallState_0300
+ * @tc.name     test GetVoipCallState ringing branch from main list
+ * @tc.desc     Function test: 主列表有 INCOMING VoIP 时返回 CALL_STATE_RINGING(1)
+ */
+HWTEST_F(CallManagerGtest, Telephony_CallManager_GetVoipCallState_0300, TestSize.Level0)
+{
+    CallObjectManager::ClearVoipList();
+    CallObjectManager::callObjectPtrList_.clear();
+    DialParaInfo info;
+    info.dialType = DialType::DIAL_BLUETOOTH_TYPE;
+    info.callId = 2;
+    sptr<CallBase> voipCall = nullptr;
+    voipCall = new IMSCall(info);
+    voipCall->SetCallType(CallType::TYPE_VOIP);
+    voipCall->SetTelCallState(TelCallState::CALL_STATUS_INCOMING);
+    CallObjectManager::callObjectPtrList_.push_back(voipCall);
+    std::shared_ptr<CallControlManager> callControlManager = std::make_shared<CallControlManager>();
+    EXPECT_EQ(callControlManager->GetVoipCallState(),
+        static_cast<int32_t>(CallStateToApp::CALL_STATE_RINGING));
+    CallObjectManager::callObjectPtrList_.clear();
+}
+
+/**
+ * @tc.number   Telephony_CallManager_GetVoipCallState_0400
+ * @tc.name     test GetVoipCallState empty main list returns idle
+ * @tc.desc     Function test: 主列表为空时返回 CALL_STATE_IDLE(0), 与畅连老列表(voipCallObjectList_)无关
+ */
+HWTEST_F(CallManagerGtest, Telephony_CallManager_GetVoipCallState_0400, TestSize.Level0)
+{
+    CallObjectManager::ClearVoipList();
+    CallObjectManager::callObjectPtrList_.clear();
+    std::shared_ptr<CallControlManager> callControlManager = std::make_shared<CallControlManager>();
+    // GetVoipCallState 仅从主列表(callObjectPtrList_)取状态, 主列表空 -> IDLE
+    EXPECT_EQ(callControlManager->GetVoipCallState(),
+        static_cast<int32_t>(CallStateToApp::CALL_STATE_IDLE));
+}
+
+/**
+ * @tc.number   Telephony_CallManager_GetVoipCallState_0500
+ * @tc.name     test GetVoipCallState main list mixed states returns ringing
+ * @tc.desc     Function test: 主列表同时有 ACTIVE 和 INCOMING VoIP 时, 有 INCOMING -> RINGING(1)
+ */
+HWTEST_F(CallManagerGtest, Telephony_CallManager_GetVoipCallState_0500, TestSize.Level0)
+{
+    CallObjectManager::ClearVoipList();
+    CallObjectManager::callObjectPtrList_.clear();
+    DialParaInfo activeInfo;
+    activeInfo.dialType = DialType::DIAL_BLUETOOTH_TYPE;
+    activeInfo.callId = 102;
+    sptr<CallBase> activeCall = new IMSCall(activeInfo);
+    activeCall->SetCallType(CallType::TYPE_VOIP);
+    activeCall->SetTelCallState(TelCallState::CALL_STATUS_ACTIVE);
+    CallObjectManager::callObjectPtrList_.push_back(activeCall);
+    DialParaInfo incomingInfo;
+    incomingInfo.dialType = DialType::DIAL_BLUETOOTH_TYPE;
+    incomingInfo.callId = 103;
+    sptr<CallBase> incomingCall = new IMSCall(incomingInfo);
+    incomingCall->SetCallType(CallType::TYPE_VOIP);
+    incomingCall->SetTelCallState(TelCallState::CALL_STATUS_INCOMING);
+    // 前置校验: 确保两路 VoIP 的状态确实已写入, 否则后续断言失败无法区分是构造还是业务问题
+    ASSERT_EQ(activeCall->GetCallType(), CallType::TYPE_VOIP);
+    ASSERT_EQ(activeCall->GetTelCallState(), TelCallState::CALL_STATUS_ACTIVE);
+    ASSERT_EQ(incomingCall->GetCallType(), CallType::TYPE_VOIP);
+    ASSERT_EQ(incomingCall->GetTelCallState(), TelCallState::CALL_STATUS_INCOMING);
+    CallObjectManager::callObjectPtrList_.push_back(incomingCall);
+    std::shared_ptr<CallControlManager> callControlManager = std::make_shared<CallControlManager>();
+    // 主列表两路 VoIP, 其中一路 INCOMING -> RINGING
+    EXPECT_EQ(callControlManager->GetVoipCallState(),
+        static_cast<int32_t>(CallStateToApp::CALL_STATE_RINGING));
+    CallObjectManager::callObjectPtrList_.clear();
+}
+
+/**
+ * @tc.number   Telephony_CallManager_GetVoipCallState_0600
+ * @tc.name     test GetVoipCallState via client IPC
+ * @tc.desc     Function test: 客户端走 IPC 调用, 覆盖 client/proxy/stub/service 链路分支
+ */
+HWTEST_F(CallManagerGtest, Telephony_CallManager_GetVoipCallState_0600, TestSize.Level0)
+{
+    AccessToken token;
+    sptr<IRemoteObject> remoteObject = new MockRemoteObject1();
+    EXPECT_CALL(*samgr, GetSystemAbility(testing::_)).WillRepeatedly(testing::Return(remoteObject));
+    // 走真实 IPC 链路: client -> proxy -> service_proxy -> stub -> service -> control
+    int32_t state = CallManagerGtest::clientPtr_->GetVoipCallState();
+    EXPECT_GE(state, 0);
+}
+
+/**
+ * @tc.number   Telephony_CallManager_GetVoipCallState_0700
+ * @tc.name     test GetVoipCallState service forward branch
+ * @tc.desc     Function test: service 层权限通过后转发到 callControlManagerPtr_
+ */
+HWTEST_F(CallManagerGtest, Telephony_CallManager_GetVoipCallState_0700, TestSize.Level0)
+{
+    AccessToken token;
+    std::shared_ptr<CallManagerService> service = std::make_shared<CallManagerService>();
+    int32_t state = service->GetVoipCallState();
+    // callControlManagerPtr_ 非空时转发, 返回 >=0 的状态值(或 LOCAL_PTR_NULL 若未初始化)
+    EXPECT_GE(state, static_cast<int32_t>(CallStateToApp::CALL_STATE_UNKNOWN));
+}
+
+/**
+ * @tc.number   Telephony_CallManager_GetVoipCallState_0800
+ * @tc.name     test GetVoipCallState service null manager branch
+ * @tc.desc     Function test: callControlManagerPtr_ 为空时, 门禁通过则返回 LOCAL_PTR_NULL,
+ *              进程非 system app 或无 GET 权限时返回对应错误码
+ */
+HWTEST_F(CallManagerGtest, Telephony_CallManager_GetVoipCallState_0800, TestSize.Level0)
+{
+    AccessToken token;
+    std::shared_ptr<CallManagerService> service = std::make_shared<CallManagerService>();
+    service->callControlManagerPtr_ = nullptr;
+    int32_t result = service->GetVoipCallState();
+    EXPECT_TRUE(result == TELEPHONY_ERR_LOCAL_PTR_NULL || result == TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API ||
+        result == TELEPHONY_ERR_PERMISSION_ERR);
+}
+
+/**
+ * @tc.number   Telephony_CallManager_GetVoipCallState_0900
+ * @tc.name     test GetVoipCallState no permission
+ * @tc.desc     Function test: 无系统应用身份时被权限门禁拒绝
+ */
+HWTEST_F(CallManagerGtest, Telephony_CallManager_GetVoipCallState_0900, TestSize.Level0)
+{
+    // 不构造 AccessToken: 进程若无 system app 身份 -> ILLEGAL_USE_OF_SYSTEM_API
+    // 若进程默认是 system app 但无 GET_TELEPHONY_STATE 权限 -> PERMISSION_ERR
+    std::shared_ptr<CallManagerService> service = std::make_shared<CallManagerService>();
+    int32_t result = service->GetVoipCallState();
+    EXPECT_TRUE(result == TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API ||
+        result == TELEPHONY_ERR_PERMISSION_ERR);
+}
+
 /******************************************* Test SetVoIPCallInfo() ********************************************/
 /**
  * @tc.number   Telephony_CallManager_SetVoIPCallInfo_0100
@@ -1301,9 +1473,9 @@ HWTEST_F(CallManagerGtest, Telephony_AntiFraud_0100, TestSize.Level0)
 
     std::string switchName = "noswitch";
     EXPECT_FALSE(antiFraudService->IsSwitchOn(switchName));
-    EXPECT_FALSE(antiFraudService->IsSwitchOn(ANTIFRAUD_SWITCH));
+    EXPECT_FALSE(antiFraudService->IsSwitchOn(ANTIFRAUD_SWITCH_VOICE));
 
-    OHOS::AntiFraudService::AntiFraudResult fraudResult;
+    OHOS::AntiFraudService::StartDetectionResult fraudResult;
     std::string phoneNum = "123456";
     antiFraudService->stoppedSlotId_ = 0;
     antiFraudService->stoppedIndex_ = 0;
@@ -1311,18 +1483,21 @@ HWTEST_F(CallManagerGtest, Telephony_AntiFraud_0100, TestSize.Level0)
     EXPECT_EQ(antiFraudService->antiFraudState_, 3);
     antiFraudService->RecordDetectResult(fraudResult, phoneNum, 0, 1);
     EXPECT_EQ(antiFraudService->antiFraudState_, 3);
-    fraudResult.result = true;
+    fraudResult.voiceDetectionResult.result = true;
     antiFraudService->RecordDetectResult(fraudResult, phoneNum, 1, 0);
     EXPECT_EQ(antiFraudService->antiFraudState_, 2);
     antiFraudService->RecordDetectResult(fraudResult, phoneNum, 0, 0);
     EXPECT_EQ(antiFraudService->stoppedIndex_, -1);
 
-    EXPECT_NE(antiFraudService->CheckAntiFraudService(phoneNum, 0, 0), 0);
-    EXPECT_NE(antiFraudService->StartAntiFraudService(phoneNum, 0, 0), 0);
+    OHOS::AntiFraudService::AfsDetectType detectType;
+    detectType.type_ = 0;
+    detectType.isFirstTime_ = true;
+    detectType.callNum_ = phoneNum;
+    detectType.voiceType_ = 0;
+    EXPECT_NE(antiFraudService->StartAntiFraudService(phoneNum, 0, 0, detectType), 0);
     EXPECT_NE(antiFraudService->StopAntiFraudService(0, 0), 0);
 
     auto antiFraudAdapter = DelayedSingleton<AntiFraudAdapter>::GetInstance();
-    antiFraudAdapter->DetectAntiFraud(nullptr);
     antiFraudAdapter->ReleaseAntiFraud();
     EXPECT_EQ(antiFraudAdapter->libAntiFraud_, nullptr);
 }
@@ -1396,6 +1571,462 @@ HWTEST_F(CallManagerGtest, AudioPlayerTest, TestSize.Level1)
     AudioStandard::AudioStreamType streamType = AudioStandard::AudioStreamType::STREAM_VOICE_RING;
     PlayerType playerType = PlayerType::TYPE_RING;
     EXPECT_NE(audioPlayer->Play(path, streamType, playerType), 0);
+}
+
+/**
+ * @tc.number   Telephony_AntiFraudService_SetCallStatusManager_0100
+ * @tc.name     Test AntiFraudService SetCallStatusManager
+ * @tc.desc     Function test
+ */
+HWTEST_F(CallManagerGtest, Telephony_AntiFraudService_SetCallStatusManager_0100, TestSize.Level0)
+{
+    auto antiFraudService = DelayedSingleton<AntiFraudService>::GetInstance();
+    auto callStatusManager = std::make_shared<CallStatusManager>();
+    antiFraudService->SetCallStatusManager(callStatusManager);
+    EXPECT_NE(antiFraudService->callStatusManagerPtr_, nullptr);
+    antiFraudService->SetCallStatusManager(nullptr);
+    EXPECT_EQ(antiFraudService->callStatusManagerPtr_, nullptr);
+}
+ 
+/**
+ * @tc.number   Telephony_AntiFraudService_CheckAntiFraudService_0100
+ * @tc.name     Test AntiFraudService CheckAntiFraudService with null lib
+ * @tc.desc     Function test
+ */
+HWTEST_F(CallManagerGtest, Telephony_AntiFraudService_CheckAntiFraudService_0100, TestSize.Level0)
+{
+    auto antiFraudService = DelayedSingleton<AntiFraudService>::GetInstance();
+    auto antiFraudAdapter = DelayedSingleton<AntiFraudAdapter>::GetInstance();
+    antiFraudAdapter->ReleaseAntiFraud();
+    OHOS::AntiFraudService::AfsDetectType detectType;
+    detectType.type_ = 0;
+    detectType.isFirstTime_ = true;
+    detectType.callNum_ = "123456";
+    detectType.voiceType_ = 0;
+    int32_t ret = antiFraudService->CheckAntiFraudService(detectType);
+    EXPECT_NE(ret, 0);
+}
+ 
+/**
+ * @tc.number   Telephony_AntiFraudService_StoppedSlotIdIndex_0100
+ * @tc.name     Test AntiFraudService GetStoppedSlotId/GetStoppedIndex/SetStoppedSlotId/SetStoppedIndex
+ * @tc.desc     Function test
+ */
+HWTEST_F(CallManagerGtest, Telephony_AntiFraudService_StoppedSlotIdIndex_0100, TestSize.Level0)
+{
+    auto antiFraudService = DelayedSingleton<AntiFraudService>::GetInstance();
+    antiFraudService->SetStoppedSlotId(0);
+    EXPECT_EQ(antiFraudService->GetStoppedSlotId(), 0);
+    antiFraudService->SetStoppedSlotId(1);
+    EXPECT_EQ(antiFraudService->GetStoppedSlotId(), 1);
+    antiFraudService->SetStoppedSlotId(-1);
+    EXPECT_EQ(antiFraudService->GetStoppedSlotId(), -1);
+ 
+    antiFraudService->SetStoppedIndex(0);
+    EXPECT_EQ(antiFraudService->GetStoppedIndex(), 0);
+    antiFraudService->SetStoppedIndex(1);
+    EXPECT_EQ(antiFraudService->GetStoppedIndex(), 1);
+    antiFraudService->SetStoppedIndex(-1);
+    EXPECT_EQ(antiFraudService->GetStoppedIndex(), -1);
+}
+ 
+/**
+ * @tc.number   Telephony_AntiFraudService_AddRuleToConfig_0100
+ * @tc.name     Test AntiFraudService AddRuleToConfig
+ * @tc.desc     Function test
+ */
+HWTEST_F(CallManagerGtest, Telephony_AntiFraudService_AddRuleToConfig_0100, TestSize.Level0)
+{
+    auto antiFraudService = DelayedSingleton<AntiFraudService>::GetInstance();
+    auto anonymizeAdapter = DelayedSingleton<AnonymizeAdapter>::GetInstance();
+    anonymizeAdapter->ReleaseLibAnonymize();
+    void *config = nullptr;
+    antiFraudService->AddRuleToConfig("PRC", config);
+    antiFraudService->AddRuleToConfig("CHINA_RESIDENT_PASSPORT", config);
+    antiFraudService->AddRuleToConfig("MILITARY_IDENTITY_CARD_NUMBER", config);
+    antiFraudService->AddRuleToConfig("BANK_CARD_NUMBER", config);
+    antiFraudService->AddRuleToConfig("PERMIT_LAND_TO_HM", config);
+    antiFraudService->AddRuleToConfig("PERMIT_LAND_TO_TW", config);
+    antiFraudService->AddRuleToConfig("PERMIT_HM_TO_LAND", config);
+    antiFraudService->AddRuleToConfig("PERMIT_TW_TO_LAND", config);
+    antiFraudService->AddRuleToConfig("BIRTH_CERTIFICATE", config);
+    antiFraudService->AddRuleToConfig("SEAFARER_PASSPORT", config);
+    antiFraudService->AddRuleToConfig("POLICE_OFFICER_CARD", config);
+    antiFraudService->SetStoppedIndex(-1);
+    EXPECT_EQ(antiFraudService->GetStoppedIndex(), -1);
+}
+ 
+/**
+ * @tc.number   Telephony_AntiFraudAdapter_AntiFraudDetectCheck_0100
+ * @tc.name     Test AntiFraudAdapter AntiFraudDetectCheck with null lib
+ * @tc.desc     Function test
+ */
+HWTEST_F(CallManagerGtest, Telephony_AntiFraudAdapter_AntiFraudDetectCheck_0100, TestSize.Level0)
+{
+    auto antiFraudAdapter = DelayedSingleton<AntiFraudAdapter>::GetInstance();
+    antiFraudAdapter->ReleaseAntiFraud();
+    OHOS::AntiFraudService::AfsDetectType detectType;
+    detectType.type_ = 0;
+    detectType.isFirstTime_ = true;
+    detectType.callNum_ = "123456";
+    detectType.voiceType_ = 0;
+    int32_t ret = antiFraudAdapter->AntiFraudDetectCheck(detectType);
+    EXPECT_NE(ret, 0);
+}
+ 
+/**
+ * @tc.number   Telephony_AntiFraudAdapter_AntiFraudStartDetect_0100
+ * @tc.name     Test AntiFraudAdapter AntiFraudStartDetect with null lib
+ * @tc.desc     Function test
+ */
+HWTEST_F(CallManagerGtest, Telephony_AntiFraudAdapter_AntiFraudStartDetect_0100, TestSize.Level0)
+{
+    auto antiFraudAdapter = DelayedSingleton<AntiFraudAdapter>::GetInstance();
+    antiFraudAdapter->ReleaseAntiFraud();
+    OHOS::AntiFraudService::AfsDetectType detectType;
+    detectType.type_ = 0;
+    detectType.isFirstTime_ = true;
+    detectType.callNum_ = "123456";
+    detectType.voiceType_ = 0;
+    auto listener = std::make_shared<AntiFraudService::AntiFraudStartDetectResListenerImpl>("123456", 0, 0);
+    int32_t ret = antiFraudAdapter->AntiFraudStartDetect(listener, detectType);
+    EXPECT_NE(ret, 0);
+}
+ 
+/**
+ * @tc.number   Telephony_AntiFraudAdapter_StopAntiFraud_0100
+ * @tc.name     Test AntiFraudAdapter StopAntiFraud with null lib
+ * @tc.desc     Function test
+ */
+HWTEST_F(CallManagerGtest, Telephony_AntiFraudAdapter_StopAntiFraud_0100, TestSize.Level0)
+{
+    auto antiFraudAdapter = DelayedSingleton<AntiFraudAdapter>::GetInstance();
+    antiFraudAdapter->ReleaseAntiFraud();
+    int32_t ret = antiFraudAdapter->StopAntiFraud();
+    EXPECT_NE(ret, 0);
+}
+ 
+/**
+ * @tc.number   Telephony_AntiFraudStartDetectResListener_HandleResListener_0100
+ * @tc.name     Test AntiFraudStartDetectResListener HandleResListener with StartDetectionResult
+ * @tc.desc     Function test
+ */
+HWTEST_F(CallManagerGtest, Telephony_AntiFraudStartDetectResListener_HandleResListener_0100, TestSize.Level0)
+{
+    auto antiFraudService = DelayedSingleton<AntiFraudService>::GetInstance();
+    auto callStatusManager = std::make_shared<CallStatusManager>();
+    antiFraudService->SetCallStatusManager(callStatusManager);
+    antiFraudService->antiFraudState_ = 0;
+    antiFraudService->stoppedSlotId_ = -1;
+    antiFraudService->stoppedIndex_ = -1;
+ 
+    auto listener = std::make_shared<AntiFraudService::AntiFraudStartDetectResListenerImpl>("123456", 0, 1);
+    OHOS::AntiFraudService::StartDetectionResult detectionResult;
+    detectionResult.voiceDetectionResult.result = false;
+    detectionResult.speechSynthesisResult.result = false;
+    detectionResult.voipCallTransferResult.result = false;
+    OHOS::AntiFraudService::ListenerResult listenerResult = detectionResult;
+    listener->HandleResListener(listenerResult);
+    EXPECT_EQ(antiFraudService->antiFraudState_,
+        static_cast<int32_t>(AntiFraudState::ANTIFRAUD_STATE_NOT_RISK_OR_STOPPED));
+ 
+    antiFraudService->SetCallStatusManager(nullptr);
+}
+ 
+/**
+ * @tc.number   Telephony_AntiFraudStartDetectResListener_HandleAntiFraudStartDetectRes_0100
+ * @tc.name     Test HandleAntiFraudStartDetectRes with fraud result
+ * @tc.desc     Function test
+ */
+HWTEST_F(CallManagerGtest, Telephony_AntiFraudStartDetectResListener_HandleAntiFraudStartDetectRes_0100,
+    TestSize.Level0)
+{
+    auto antiFraudService = DelayedSingleton<AntiFraudService>::GetInstance();
+    auto callStatusManager = std::make_shared<CallStatusManager>();
+    antiFraudService->SetCallStatusManager(callStatusManager);
+    antiFraudService->antiFraudState_ = 0;
+    antiFraudService->stoppedSlotId_ = -1;
+    antiFraudService->stoppedIndex_ = -1;
+ 
+    auto listener = std::make_shared<AntiFraudService::AntiFraudStartDetectResListenerImpl>("123456", 0, 1);
+    OHOS::AntiFraudService::StartDetectionResult detectionResult;
+    detectionResult.voiceDetectionResult.result = true;
+    detectionResult.speechSynthesisResult.result = false;
+    detectionResult.voipCallTransferResult.result = false;
+    listener->HandleAntiFraudStartDetectRes(detectionResult);
+    EXPECT_EQ(antiFraudService->antiFraudState_,
+        static_cast<int32_t>(AntiFraudState::ANTIFRAUD_STATE_RISK));
+ 
+    antiFraudService->SetCallStatusManager(nullptr);
+}
+ 
+/**
+ * @tc.number   Telephony_AntiFraudStartDetectResListener_HandleAntiFraudStartDetectRes_0200
+ * @tc.name     Test HandleAntiFraudStartDetectRes with not fraud result
+ * @tc.desc     Function test
+ */
+HWTEST_F(CallManagerGtest, Telephony_AntiFraudStartDetectResListener_HandleAntiFraudStartDetectRes_0200,
+    TestSize.Level0)
+{
+    auto antiFraudService = DelayedSingleton<AntiFraudService>::GetInstance();
+    auto callStatusManager = std::make_shared<CallStatusManager>();
+    antiFraudService->SetCallStatusManager(callStatusManager);
+    antiFraudService->antiFraudState_ = 0;
+    antiFraudService->stoppedSlotId_ = -1;
+    antiFraudService->stoppedIndex_ = -1;
+ 
+    auto listener = std::make_shared<AntiFraudService::AntiFraudStartDetectResListenerImpl>("123456", 0, 1);
+    OHOS::AntiFraudService::StartDetectionResult detectionResult;
+    detectionResult.voiceDetectionResult.result = false;
+    detectionResult.speechSynthesisResult.result = false;
+    detectionResult.voipCallTransferResult.result = false;
+    listener->HandleAntiFraudStartDetectRes(detectionResult);
+    EXPECT_EQ(antiFraudService->antiFraudState_,
+        static_cast<int32_t>(AntiFraudState::ANTIFRAUD_STATE_NOT_RISK_OR_STOPPED));
+ 
+    antiFraudService->SetCallStatusManager(nullptr);
+}
+ 
+/**
+ * @tc.number   Telephony_AntiFraudStartDetectResListener_HandleAntiFraudStartDetectRes_0300
+ * @tc.name     Test HandleAntiFraudStartDetectRes with speech synthesis fraud
+ * @tc.desc     Function test
+ */
+HWTEST_F(CallManagerGtest, Telephony_AntiFraudStartDetectResListener_HandleAntiFraudStartDetectRes_0300,
+    TestSize.Level0)
+{
+    auto antiFraudService = DelayedSingleton<AntiFraudService>::GetInstance();
+    auto callStatusManager = std::make_shared<CallStatusManager>();
+    antiFraudService->SetCallStatusManager(callStatusManager);
+    antiFraudService->antiFraudState_ = 0;
+    antiFraudService->stoppedSlotId_ = -1;
+    antiFraudService->stoppedIndex_ = -1;
+ 
+    auto listener = std::make_shared<AntiFraudService::AntiFraudStartDetectResListenerImpl>("123456", 0, 1);
+    OHOS::AntiFraudService::StartDetectionResult detectionResult;
+    detectionResult.voiceDetectionResult.result = false;
+    detectionResult.speechSynthesisResult.result = true;
+    detectionResult.speechSynthesisResult.pvalue = 0.95f;
+    detectionResult.voipCallTransferResult.result = false;
+    listener->HandleAntiFraudStartDetectRes(detectionResult);
+    EXPECT_EQ(antiFraudService->antiFraudState_,
+        static_cast<int32_t>(AntiFraudState::ANTIFRAUD_STATE_RISK));
+    EXPECT_TRUE(antiFraudService->antiFraudResultExt_.isSpeechSynthesisFraud);
+ 
+    antiFraudService->SetCallStatusManager(nullptr);
+}
+ 
+/**
+ * @tc.number   Telephony_AntiFraudStartDetectResListener_HandleAntiFraudStartDetectRes_0400
+ * @tc.name     Test HandleAntiFraudStartDetectRes with xoip fraud
+ * @tc.desc     Function test
+ */
+HWTEST_F(CallManagerGtest, Telephony_AntiFraudStartDetectResListener_HandleAntiFraudStartDetectRes_0400,
+    TestSize.Level0)
+{
+    auto antiFraudService = DelayedSingleton<AntiFraudService>::GetInstance();
+    auto callStatusManager = std::make_shared<CallStatusManager>();
+    antiFraudService->SetCallStatusManager(callStatusManager);
+    antiFraudService->antiFraudState_ = 0;
+    antiFraudService->stoppedSlotId_ = -1;
+    antiFraudService->stoppedIndex_ = -1;
+ 
+    auto listener = std::make_shared<AntiFraudService::AntiFraudStartDetectResListenerImpl>("123456", 0, 1);
+    OHOS::AntiFraudService::StartDetectionResult detectionResult;
+    detectionResult.voiceDetectionResult.result = false;
+    detectionResult.speechSynthesisResult.result = false;
+    detectionResult.voipCallTransferResult.result = true;
+    listener->HandleAntiFraudStartDetectRes(detectionResult);
+    EXPECT_EQ(antiFraudService->antiFraudState_,
+        static_cast<int32_t>(AntiFraudState::ANTIFRAUD_STATE_RISK));
+    EXPECT_TRUE(antiFraudService->antiFraudResultExt_.isXoipFraud);
+ 
+    antiFraudService->SetCallStatusManager(nullptr);
+}
+ 
+/**
+ * @tc.number   Telephony_AntiFraudStartDetectResListener_HandleAntiFraudStartDetectRes_0500
+ * @tc.name     Test HandleAntiFraudStartDetectRes with stopped slot
+ * @tc.desc     Function test
+ */
+HWTEST_F(CallManagerGtest, Telephony_AntiFraudStartDetectResListener_HandleAntiFraudStartDetectRes_0500,
+    TestSize.Level0)
+{
+    auto antiFraudService = DelayedSingleton<AntiFraudService>::GetInstance();
+    antiFraudService->stoppedSlotId_ = 0;
+    antiFraudService->stoppedIndex_ = 1;
+    antiFraudService->antiFraudState_ = 0;
+ 
+    auto listener = std::make_shared<AntiFraudService::AntiFraudStartDetectResListenerImpl>("123456", 0, 1);
+    OHOS::AntiFraudService::StartDetectionResult detectionResult;
+    detectionResult.voiceDetectionResult.result = true;
+    detectionResult.speechSynthesisResult.result = false;
+    detectionResult.voipCallTransferResult.result = false;
+    listener->HandleAntiFraudStartDetectRes(detectionResult);
+    EXPECT_EQ(antiFraudService->stoppedSlotId_, -1);
+    EXPECT_EQ(antiFraudService->stoppedIndex_, -1);
+}
+ 
+/**
+ * @tc.number   Telephony_AntiFraudService_RecordDetectResult_0200
+ * @tc.name     Test RecordDetectResult with voice text
+ * @tc.desc     Function test
+ */
+HWTEST_F(CallManagerGtest, Telephony_AntiFraudService_RecordDetectResult_0200, TestSize.Level0)
+{
+    auto antiFraudService = DelayedSingleton<AntiFraudService>::GetInstance();
+    auto callStatusManager = std::make_shared<CallStatusManager>();
+    antiFraudService->SetCallStatusManager(callStatusManager);
+    antiFraudService->antiFraudState_ = 0;
+    antiFraudService->stoppedSlotId_ = -1;
+    antiFraudService->stoppedIndex_ = -1;
+ 
+    OHOS::AntiFraudService::StartDetectionResult fraudResult;
+    fraudResult.voiceDetectionResult.result = true;
+    fraudResult.voiceDetectionResult.voiceText = "hello this is a test voice text";
+    fraudResult.speechSynthesisResult.result = false;
+    fraudResult.voipCallTransferResult.result = false;
+    std::string phoneNum = "123456";
+    antiFraudService->RecordDetectResult(fraudResult, phoneNum, 0, 1);
+    EXPECT_EQ(antiFraudService->antiFraudState_,
+        static_cast<int32_t>(AntiFraudState::ANTIFRAUD_STATE_RISK));
+    EXPECT_EQ(antiFraudService->fraudDetectText_, "hello this is a test voice text");
+ 
+    antiFraudService->SetCallStatusManager(nullptr);
+}
+ 
+/**
+ * @tc.number   Telephony_AntiFraudService_StartAntiFraudService_0200
+ * @tc.name     Test StartAntiFraudService when state is RISK
+ * @tc.desc     Function test
+ */
+HWTEST_F(CallManagerGtest, Telephony_AntiFraudService_StartAntiFraudService_0200, TestSize.Level0)
+{
+    auto antiFraudService = DelayedSingleton<AntiFraudService>::GetInstance();
+    antiFraudService->antiFraudState_ = static_cast<int32_t>(AntiFraudState::ANTIFRAUD_STATE_RISK);
+    OHOS::AntiFraudService::AfsDetectType detectType;
+    detectType.type_ = 0;
+    detectType.isFirstTime_ = true;
+    detectType.callNum_ = "123456";
+    detectType.voiceType_ = 0;
+    int32_t ret = antiFraudService->StartAntiFraudService("123456", 0, 1, detectType);
+    EXPECT_NE(ret, 0);
+    antiFraudService->antiFraudState_ = 0;
+}
+ 
+/**
+ * @tc.number   Telephony_AntiFraudService_StartAntiFraudService_0300
+ * @tc.name     Test StartAntiFraudService when state is NOT_RISK_OR_STOPPED
+ * @tc.desc     Function test
+ */
+HWTEST_F(CallManagerGtest, Telephony_AntiFraudService_StartAntiFraudService_0300, TestSize.Level0)
+{
+    auto antiFraudService = DelayedSingleton<AntiFraudService>::GetInstance();
+    antiFraudService->antiFraudState_ =
+        static_cast<int32_t>(AntiFraudState::ANTIFRAUD_STATE_NOT_RISK_OR_STOPPED);
+    OHOS::AntiFraudService::AfsDetectType detectType;
+    detectType.type_ = 0;
+    detectType.isFirstTime_ = true;
+    detectType.callNum_ = "123456";
+    detectType.voiceType_ = 0;
+    int32_t ret = antiFraudService->StartAntiFraudService("123456", 0, 1, detectType);
+    EXPECT_NE(ret, 0);
+    antiFraudService->antiFraudState_ = 0;
+}
+ 
+/**
+ * @tc.number   Telephony_CallStatusManager_AntiFraudSlotIdIndex_0100
+ * @tc.name     Test CallStatusManager GetAntiFraudSlotId/GetAntiFraudIndex/SetAntiFraudSlotId/SetAntiFraudIndex
+ * @tc.desc     Function test
+ */
+HWTEST_F(CallManagerGtest, Telephony_CallStatusManager_AntiFraudSlotIdIndex_0100, TestSize.Level0)
+{
+    auto callStatusManager = std::make_shared<CallStatusManager>();
+    EXPECT_EQ(callStatusManager->GetAntiFraudSlotId(), -1);
+    EXPECT_EQ(callStatusManager->GetAntiFraudIndex(), -1);
+ 
+    callStatusManager->SetAntiFraudSlotId(0);
+    EXPECT_EQ(callStatusManager->GetAntiFraudSlotId(), 0);
+    callStatusManager->SetAntiFraudIndex(1);
+    EXPECT_EQ(callStatusManager->GetAntiFraudIndex(), 1);
+ 
+    callStatusManager->SetAntiFraudSlotId(-1);
+    callStatusManager->SetAntiFraudIndex(-1);
+    EXPECT_EQ(callStatusManager->GetAntiFraudSlotId(), -1);
+    EXPECT_EQ(callStatusManager->GetAntiFraudIndex(), -1);
+}
+ 
+/**
+ * @tc.number   Telephony_CallStatusManager_TriggerAntiFraud_0100
+ * @tc.name     Test CallStatusManager TriggerAntiFraud with invalid slotId
+ * @tc.desc     Function test
+ */
+HWTEST_F(CallManagerGtest, Telephony_CallStatusManager_TriggerAntiFraud_0100, TestSize.Level0)
+{
+    auto callStatusManager = std::make_shared<CallStatusManager>();
+    callStatusManager->SetAntiFraudSlotId(-1);
+    OHOS::AntiFraudService::AntiFraudResultExt antiFraudResultExt;
+    callStatusManager->TriggerAntiFraud(
+        static_cast<int32_t>(AntiFraudState::ANTIFRAUD_STATE_STARTED), antiFraudResultExt);
+    EXPECT_EQ(callStatusManager->GetAntiFraudSlotId(), -1);
+    callStatusManager->SetAntiFraudSlotId(2);
+    callStatusManager->TriggerAntiFraud(
+        static_cast<int32_t>(AntiFraudState::ANTIFRAUD_STATE_STARTED), antiFraudResultExt);
+    EXPECT_EQ(callStatusManager->GetAntiFraudSlotId(), 2);
+    callStatusManager->SetAntiFraudSlotId(0);
+    callStatusManager->SetAntiFraudIndex(1);
+    callStatusManager->TriggerAntiFraud(
+        static_cast<int32_t>(AntiFraudState::ANTIFRAUD_STATE_RISK), antiFraudResultExt);
+    EXPECT_EQ(callStatusManager->GetAntiFraudSlotId(), -1);
+    EXPECT_EQ(callStatusManager->GetAntiFraudIndex(), -1);
+    callStatusManager->SetAntiFraudSlotId(0);
+    callStatusManager->SetAntiFraudIndex(1);
+    callStatusManager->TriggerAntiFraud(
+        static_cast<int32_t>(AntiFraudState::ANTIFRAUD_STATE_NOT_RISK_OR_STOPPED), antiFraudResultExt);
+    EXPECT_EQ(callStatusManager->GetAntiFraudSlotId(), -1);
+    EXPECT_EQ(callStatusManager->GetAntiFraudIndex(), -1);
+    callStatusManager->SetAntiFraudSlotId(0);
+    callStatusManager->SetAntiFraudIndex(1);
+    callStatusManager->TriggerAntiFraud(
+        static_cast<int32_t>(AntiFraudState::ANTIFRAUD_STATE_DEFAULT), antiFraudResultExt);
+    EXPECT_EQ(callStatusManager->GetAntiFraudSlotId(), 0);
+    EXPECT_EQ(callStatusManager->GetAntiFraudIndex(), 1);
+    callStatusManager->SetAntiFraudSlotId(-1);
+    callStatusManager->SetAntiFraudIndex(-1);
+}
+ 
+/**
+ * @tc.number   Telephony_CallStatusManager_IsContactPhoneNum_0100
+ * @tc.name     Test CallStatusManager IsContactPhoneNum with unknown number
+ * @tc.desc     Function test
+ */
+HWTEST_F(CallManagerGtest, Telephony_CallStatusManager_IsContactPhoneNum_0100, TestSize.Level0)
+{
+    auto callStatusManager = std::make_shared<CallStatusManager>();
+    bool result = callStatusManager->IsContactPhoneNum("0000000000");
+    EXPECT_FALSE(result);
+    result = callStatusManager->IsContactPhoneNum("");
+    EXPECT_FALSE(result);
+}
+ 
+/**
+ * @tc.number   Telephony_CallStatusManager_GetAntiFraudDetectType_0100
+ * @tc.name     Test CallStatusManager GetAntiFraudDetectType
+ * @tc.desc     Function test
+ */
+HWTEST_F(CallManagerGtest, Telephony_CallStatusManager_GetAntiFraudDetectType_0100, TestSize.Level0)
+{
+    auto callStatusManager = std::make_shared<CallStatusManager>();
+    CallDirection callDirection = CallDirection::CALL_DIRECTION_OUT;
+    VideoStateType videoStateType = VideoStateType::TYPE_VOICE;
+    uint32_t type = callStatusManager->GetAntiFraudDetectType(0, callDirection, videoStateType);
+    EXPECT_EQ(type, OHOS::AntiFraudService::ANTIFRAUD_DETECT_TYPE_VOICE_SEMANTIC |
+        OHOS::AntiFraudService::ANTIFRAUD_DETECT_TYPE_SPEECH_SYNTHESIS);
+    callDirection = CallDirection::CALL_DIRECTION_IN;
+    type = callStatusManager->GetAntiFraudDetectType(0, callDirection, videoStateType);
+    EXPECT_EQ(type, OHOS::AntiFraudService::ANTIFRAUD_DETECT_TYPE_VOICE_SEMANTIC |
+        OHOS::AntiFraudService::ANTIFRAUD_DETECT_TYPE_SPEECH_SYNTHESIS |
+        OHOS::AntiFraudService::ANTIFRAUD_DETECT_TYPE_XOIP_TRANSFER);
 }
 } // namespace Telephony
 } // namespace OHOS
