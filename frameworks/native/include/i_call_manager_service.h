@@ -28,6 +28,11 @@
 #include "i_call_ability_callback.h"
 #include "i_call_status_callback.h"
 
+#ifdef CALL_MANAGER_CALL_TRANSFER
+#include "transfer_control.h"
+#include "i_transfer_control_callback.h"
+#endif
+
 namespace OHOS {
 namespace Telephony {
 extern "C" {
@@ -44,6 +49,7 @@ public:
     virtual int32_t ObserverOnCallDetailsChange() = 0;
     virtual int32_t DialCall(std::u16string number, AppExecFwk::PacMap &extras) = 0;
     virtual int32_t MakeCall(std::string number) = 0;
+    virtual int32_t MakeDirectCall(std::string number) = 0;
     virtual int32_t MakeCallWithToken(std::string number, AppExecFwk::PacMap &options, std::string &token) = 0;
     virtual int32_t AnswerCall(int32_t callId, int32_t videoState, bool isRTT = false) = 0;
     virtual int32_t RejectCall(int32_t callId, bool rejectWithMessage, std::u16string textMessage) = 0;
@@ -109,7 +115,9 @@ public:
     virtual int32_t GetVoIPCallState(int32_t &state) = 0;
     virtual int32_t SetVoIPCallInfo(const int32_t callId, const int32_t state, const std::string phoneNumber) = 0;
     virtual int32_t GetVoIPCallInfo(int32_t &callId, int32_t &state, std::string &phoneNumber) = 0;
+    virtual int32_t GetVoipCallState() = 0;
     virtual sptr<IRemoteObject> GetProxyObjectPtr(CallManagerProxyType proxyType) = 0;
+    virtual int32_t SetRegMmiCodeCallbackState(bool isReg) = 0;
     virtual int32_t ReportAudioDeviceInfo() = 0;
     virtual int32_t CancelCallUpgrade(int32_t callId) = 0;
     virtual int32_t RequestCameraCapabilities(int32_t callId) = 0;
@@ -117,7 +125,8 @@ public:
     virtual int32_t UnRegisterVoipCallManagerCallback() = 0;
     virtual int32_t SendCallUiEvent(int32_t callId, std::string &eventName) = 0;
     virtual int32_t PreloadCallUi(bool enable) = 0;
-    virtual sptr<ICallStatusCallback> RegisterBluetoothCallManagerCallbackPtr(std::string &macAddress) = 0;
+    virtual sptr<ICallStatusCallback> RegisterBluetoothCallManagerCallbackPtr(int32_t phoneIndex,
+        std::string &macAddress) = 0;
     virtual int32_t SendUssdResponse(int32_t slotId, const std::string &content) = 0;
     virtual int32_t SetCallPolicyInfo(bool isDialingTrustlist, const std::vector<std::string> &dialingList,
         bool isIncomingTrustlist, const std::vector<std::string> &incomingList) = 0;
@@ -132,10 +141,17 @@ public:
     virtual int32_t SetCallAudioMode(int32_t mode, int32_t scenarios) = 0;
     virtual int32_t AnswerCall() = 0;
     virtual int32_t RejectCall() = 0;
+    virtual int32_t RejectCall(RejectType rejectType) = 0;
     virtual int32_t HangUpCall() = 0;
     virtual int32_t GetCallTransferInfo(const std::string number, CallTransferType type) = 0;
     virtual bool CheckCallRecordingPermission(const std::string& cellularRecordPhoneNum,
         const std::string& cellularRecordToken) = 0;
+
+#ifdef CALL_MANAGER_CALL_TRANSFER
+    virtual int32_t RegisterTransferController(const sptr<ITransferControlCallback> callback) = 0;
+    virtual int32_t UnRegisterTransferController() = 0;
+    virtual int32_t NotifyTransferCallContact(const std::string &contactName) = 0;
+#endif
 
 public:
     DECLARE_INTERFACE_DESCRIPTOR(u"OHOS.Telephony.ICallManagerService");

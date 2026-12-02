@@ -90,11 +90,13 @@ NapiCallAbilityCallback::~NapiCallAbilityCallback()
 
 void NapiCallAbilityCallback::RegisterCallStateCallback(EventCallback stateCallback)
 {
+    std::lock_guard<std::mutex> lock(callStateCallbackMutex_);
     stateCallback_ = stateCallback;
 }
 
 void NapiCallAbilityCallback::UnRegisterCallStateCallback()
 {
+    std::lock_guard<std::mutex> lock(callStateCallbackMutex_);
     if (stateCallback_.callbackRef) {
         (void)memset_s(&stateCallback_, sizeof(EventCallback), 0, sizeof(EventCallback));
     }
@@ -102,11 +104,13 @@ void NapiCallAbilityCallback::UnRegisterCallStateCallback()
 
 void NapiCallAbilityCallback::RegisterMmiCodeCallback(EventCallback eventCallback)
 {
+    std::lock_guard<std::mutex> lock(mmiCodeCallbackMutex_);
     mmiCodeCallback_ = eventCallback;
 }
 
 void NapiCallAbilityCallback::UnRegisterMmiCodeCallback()
 {
+    std::lock_guard<std::mutex> lock(mmiCodeCallbackMutex_);
     if (mmiCodeCallback_.callbackRef) {
         (void)memset_s(&mmiCodeCallback_, sizeof(EventCallback), 0, sizeof(EventCallback));
     }
@@ -526,19 +530,52 @@ void NapiCallAbilityCallback::UnRegisterRttCallMessageCallback()
 }
 #endif
 
+void NapiCallAbilityCallback::AddCallbackRef(EventCallback& callback)
+{
+    if (callback.callbackRef != nullptr) {
+        napi_reference_ref(callback.env, callback.callbackRef, nullptr);
+    }
+    if (callback.thisVar != nullptr) {
+        napi_reference_ref(callback.env, callback.thisVar, nullptr);
+    }
+}
+
+void NapiCallAbilityCallback::RemoveCallbackRef(EventCallback& callback)
+{
+    uint32_t refCount = 0;
+    if (callback.callbackRef != nullptr) {
+        if (napi_reference_unref(callback.env, callback.callbackRef, &refCount) == napi_ok && refCount == 0) {
+            napi_delete_reference(callback.env, callback.callbackRef);
+        }
+    }
+    if (callback.thisVar != nullptr) {
+        if (napi_reference_unref(callback.env, callback.thisVar, &refCount) == napi_ok && refCount == 0) {
+            napi_delete_reference(callback.env, callback.thisVar);
+        }
+    }
+}
+
 int32_t NapiCallAbilityCallback::UpdateCallStateInfo(const CallAttributeInfo &info)
 {
-    if (stateCallback_.thisVar == nullptr) {
-        return CALL_ERR_CALLBACK_NOT_EXIST;
+    EventCallback callback;
+    {
+        std::lock_guard<std::mutex> lock(callStateCallbackMutex_);
+        if (stateCallback_.thisVar == nullptr) {
+            return CALL_ERR_CALLBACK_NOT_EXIST;
+        }
+        callback = stateCallback_;
     }
+    AddCallbackRef(callback);
     auto callStateWorker = std::make_shared<CallStateWorker>();
     callStateWorker->info = info;
-    callStateWorker->callback = stateCallback_;
+    callStateWorker->callback = callback;
     auto task = [callStateWorker]() {
         ReportCallState(callStateWorker->info, callStateWorker->callback);
+        RemoveCallbackRef(callStateWorker->callback);
     };
-    if (napi_status::napi_ok != napi_send_event(stateCallback_.env, task, napi_eprio_high)) {
+    if (napi_status::napi_ok != napi_send_event(callback.env, task, napi_eprio_high)) {
         TELEPHONY_LOGE("napi_send_event: Failed to Send UpdateCallStateInfo Event");
+        RemoveCallbackRef(callback);
         return TELEPHONY_ERROR;
     }
     return TELEPHONY_SUCCESS;
@@ -549,14 +586,18 @@ int32_t NapiCallAbilityCallback::UpdateMeeTimeStateInfo(const CallAttributeInfo 
     if (meeTimeStateCallback_.thisVar == nullptr) {
         return CALL_ERR_CALLBACK_NOT_EXIST;
     }
+    EventCallback callback = meeTimeStateCallback_;
+    AddCallbackRef(callback);
     auto meeTimeStateWorker = std::make_shared<MeeTimeStateWorker>();
     meeTimeStateWorker->info = info;
-    meeTimeStateWorker->callback = meeTimeStateCallback_;
+    meeTimeStateWorker->callback = callback;
     auto task = [meeTimeStateWorker]() {
         ReportCallState(meeTimeStateWorker->info, meeTimeStateWorker->callback);
+        RemoveCallbackRef(meeTimeStateWorker->callback);
     };
-    if (napi_status::napi_ok != napi_send_event(meeTimeStateCallback_.env, task, napi_eprio_high)) {
+    if (napi_status::napi_ok != napi_send_event(callback.env, task, napi_eprio_high)) {
         TELEPHONY_LOGE("napi_send_event: Failed to Send UpdateMeeTimeStateInfo Event");
+        RemoveCallbackRef(callback);
         return TELEPHONY_ERROR;
     }
     return TELEPHONY_SUCCESS;
@@ -734,12 +775,15 @@ void NapiCallAbilityCallback::ReportCallEventWork(uv_work_t *work, int32_t statu
 
 int32_t NapiCallAbilityCallback::ReportCallEvent(CallEventInfo &info, EventCallback eventCallback)
 {
-    napi_env env = eventCallback.env;
+    EventCallback callback = eventCallback;
+    AddCallbackRef(callback);
+    napi_env env = callback.env;
     napi_handle_scope scopeCallEvent = nullptr;
     napi_open_handle_scope(env, &scopeCallEvent);
     if (scopeCallEvent == nullptr) {
         TELEPHONY_LOGE("scopeCallEvent is nullptr");
         napi_close_handle_scope(env, scopeCallEvent);
+        RemoveCallbackRef(callback);
         return TELEPHONY_ERROR;
     }
     napi_value callEventCallbackFunc = nullptr;
@@ -751,17 +795,19 @@ int32_t NapiCallAbilityCallback::ReportCallEvent(CallEventInfo &info, EventCallb
         env, callEventCallbackValues[ARRAY_INDEX_FIRST], "accountNumber", info.phoneNum);
     NapiCallManagerUtils::SetPropertyStringUtf8(
         env, callEventCallbackValues[ARRAY_INDEX_FIRST], "bundleName", info.bundleName);
-    napi_get_reference_value(env, eventCallback.callbackRef, &callEventCallbackFunc);
+    napi_get_reference_value(env, callback.callbackRef, &callEventCallbackFunc);
     if (callEventCallbackFunc == nullptr) {
         TELEPHONY_LOGE("callEventCallbackFunc is null!");
         napi_close_handle_scope(env, scopeCallEvent);
+        RemoveCallbackRef(callback);
         return CALL_ERR_CALLBACK_NOT_EXIST;
     }
     napi_value thisVar = nullptr;
-    napi_get_reference_value(env, eventCallback.thisVar, &thisVar);
+    napi_get_reference_value(env, callback.thisVar, &thisVar);
     napi_value callbackResult = nullptr;
     napi_call_function(env, thisVar, callEventCallbackFunc, DATA_LENGTH_ONE, callEventCallbackValues, &callbackResult);
     napi_close_handle_scope(env, scopeCallEvent);
+    RemoveCallbackRef(callback);
     return TELEPHONY_SUCCESS;
 }
 
@@ -873,6 +919,7 @@ int32_t NapiCallAbilityCallback::UpdateAsyncResultsInfo(
 
 int32_t NapiCallAbilityCallback::UpdateMmiCodeResultsInfo(const MmiCodeInfo &info)
 {
+    std::unique_lock<std::mutex> lock(mmiCodeCallbackMutex_);
     if (mmiCodeCallback_.thisVar == nullptr) {
         TELEPHONY_LOGE("mmiCodeCallback is null!");
         return CALL_ERR_CALLBACK_NOT_EXIST;
@@ -891,6 +938,7 @@ int32_t NapiCallAbilityCallback::UpdateMmiCodeResultsInfo(const MmiCodeInfo &inf
     }
     mmiCodeWorker->info = info;
     mmiCodeWorker->callback = mmiCodeCallback_;
+    lock.unlock();
     uv_work_t *work = std::make_unique<uv_work_t>().release();
     if (work == nullptr) {
         delete mmiCodeWorker;
@@ -2215,7 +2263,6 @@ int32_t NapiCallAbilityCallback::ReportPeerDimensions(
     napi_open_handle_scope(env, &PeerDimensionsDetailScope);
     if (PeerDimensionsDetailScope == nullptr) {
         TELEPHONY_LOGE("CallMediaModeInfoScope is nullptr");
-        napi_close_handle_scope(env, PeerDimensionsDetailScope);
         return TELEPHONY_ERROR;
     }
     napi_value callbackFunc = nullptr;

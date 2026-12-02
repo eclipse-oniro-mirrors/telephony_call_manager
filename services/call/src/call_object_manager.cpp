@@ -26,6 +26,11 @@
 #include "telephony_log_wrapper.h"
 #include "voip_call.h"
 #include "fold_status_manager.h"
+#include "bluetooth_call.h"
+
+#ifdef CALL_MANAGER_CALL_TRANSFER
+#include "bluetooth_call.h"
+#endif
 
 namespace OHOS {
 namespace Telephony {
@@ -62,18 +67,7 @@ int32_t CallObjectManager::AddOneCallObject(sptr<CallBase> &call)
             return CALL_ERR_PHONE_CALL_ALREADY_EXISTS;
         }
     }
-    CallAttributeInfo info;
-    call->GetCallAttributeInfo(info);
-    int32_t state;
-    bool isVoIPCallExists = false;
-    DelayedSingleton<CallControlManager>::GetInstance()->GetVoIPCallState(state);
-    if (state == (int32_t)CallStateToApp::CALL_STATE_RINGING) {
-        isVoIPCallExists = true;
-    }
-    if (callObjectPtrList_.size() == NO_CALL_EXIST && (!isVoIPCallExists || info.isEcc)) {
-        DelayedSingleton<CallConnectAbility>::GetInstance()->ConnectAbility();
-    }
-    callObjectPtrList_.emplace_back(call);
+    ConnectAbilityIfNeed(call);
     if (callObjectPtrList_.size() == ONE_CALL_EXIST) {
         DelayedSingleton<CallWiredHeadSet>::GetInstance()->Init();
         if (callObjectPtrList_.front()->GetTelCallState() == TelCallState::CALL_STATUS_DIALING) {
@@ -87,6 +81,21 @@ int32_t CallObjectManager::AddOneCallObject(sptr<CallBase> &call)
     TELEPHONY_LOGI("AddOneCallObject success! callId:%{public}d,call list size:%{public}zu", call->GetCallID(),
         callObjectPtrList_.size());
     return TELEPHONY_SUCCESS;
+}
+
+void CallObjectManager::ConnectAbilityIfNeed(sptr<CallBase> &call)
+{
+#ifdef CALL_MANAGER_CALL_TRANSFER
+    if (call->IsTransferCallAndForbidden()) {
+        TELEPHONY_LOGI("CallObjectManager::ConnectAbilityIfNeed transfer call not allow");
+        return;
+    }
+#endif
+
+    CallAttributeInfo info;
+    call->GetCallAttributeInfo(info);
+    int32_t state;
+    DelayedSingleton<CallControlManager>::GetInstance()->GetVoIPCallState(state);
 }
 
 int32_t CallObjectManager::AddOneVoipCallObject(CallAttributeInfo info)
@@ -141,8 +150,8 @@ void CallObjectManager::ClearVoipList()
     if (voipCallObjectList_.size() != 0) {
         voipCallObjectList_.clear();
     }
-    bool res = DelayedSingleton<CallControlManager>::GetInstance()->SetVirtualCall(true);
-    TELEPHONY_LOGI("SetVirtualCall res: %{public}d.", res);
+    bool res = DelayedSingleton<CallControlManager>::GetInstance()->SetRemoteControlEnable(false);
+    TELEPHONY_LOGI("SetRemoteControlEnable res: %{public}d.", res);
 }
 
 int32_t CallObjectManager::UpdateOneVoipCallObjectByCallId(int32_t callId, TelCallState nextCallState)
@@ -300,6 +309,7 @@ int32_t CallObjectManager::HasNewCall()
 int32_t CallObjectManager::IsNewCallAllowedCreate(bool &enabled)
 {
     enabled = true;
+    std::lock_guard<ffrt::mutex> lock(listMutex_);
     std::list<sptr<CallBase>>::iterator it;
     for (it = callObjectPtrList_.begin(); it != callObjectPtrList_.end(); ++it) {
         if ((*it)->GetCallType() != CallType::TYPE_VOIP &&
@@ -376,14 +386,26 @@ int32_t CallObjectManager::GetCarrierCallList(std::list<int32_t> &list)
     return TELEPHONY_SUCCESS;
 }
 
-int32_t CallObjectManager::GetVoipCallNum(bool isOnlyIncludeNonVirtualVoIP)
+int32_t CallObjectManager::GetVoipCallNum()
 {
     int32_t count = 0;
     std::lock_guard<ffrt::mutex> lock(listMutex_);
     std::list<sptr<CallBase>>::iterator it;
     for (it = callObjectPtrList_.begin(); it != callObjectPtrList_.end(); ++it) {
-        if ((*it)->GetCallType() == CallType::TYPE_VOIP &&
-            (isOnlyIncludeNonVirtualVoIP? (*it)->isNonVirtualCall() : true)) {
+        if ((*it)->GetCallType() == CallType::TYPE_VOIP) {
+            count++;
+        }
+    }
+    return count;
+}
+
+int32_t CallObjectManager::GetVoipCallCountForRemoteControl()
+{
+    int32_t count = 0;
+    std::lock_guard<ffrt::mutex> lock(listMutex_);
+    std::list<sptr<CallBase>>::iterator it;
+    for (it = callObjectPtrList_.begin(); it != callObjectPtrList_.end(); ++it) {
+        if (((*it)->GetCallType() == CallType::TYPE_VOIP) && ((*it)->IsRemoteControlEnable())) {
             count++;
         }
     }
@@ -706,6 +728,18 @@ sptr<CallBase> CallObjectManager::GetOneCallObjectByIndex(int32_t index)
     return nullptr;
 }
 
+sptr<CallBase> CallObjectManager::GetDialingCall()
+{
+    std::lock_guard<ffrt::mutex> lock(listMutex_);
+    std::list<sptr<CallBase>>::iterator it = callObjectPtrList_.begin();
+    for (; it != callObjectPtrList_.end(); ++it) {
+        if ((*it)->GetTelCallState() == TelCallState::CALL_STATUS_DIALING) {
+            return (*it);
+        }
+    }
+    return nullptr;
+}
+
 sptr<CallBase> CallObjectManager::GetOneCallObjectByIndexAndSlotId(int32_t index, int32_t slotId)
 {
     std::lock_guard<ffrt::mutex> lock(listMutex_);
@@ -721,15 +755,18 @@ sptr<CallBase> CallObjectManager::GetOneCallObjectByIndexAndSlotId(int32_t index
 }
 
 sptr<CallBase> CallObjectManager::GetOneCallObjectByIndexSlotIdAndCallType(int32_t index, int32_t slotId,
-    CallType callType)
+    CallType callType, int32_t phoneIndex)
 {
     std::lock_guard<ffrt::mutex> lock(listMutex_);
     if (callType == CallType::TYPE_BLUETOOTH) {
         std::list<sptr<CallBase>>::iterator it = callObjectPtrList_.begin();
         for (; it != callObjectPtrList_.end(); ++it) {
-            if ((*it)->GetCallType() == CallType::TYPE_BLUETOOTH && (*it)->GetCallIndex() == index &&
-                ((*it)->GetSlotId() == slotId || (*it)->GetPhoneOrWatchDial() ==
-                    static_cast<int32_t>(PhoneOrWatchDial::WATCH_DIAL))) {
+            if ((*it)->GetCallType() != CallType::TYPE_BLUETOOTH) {
+                continue;
+            }
+            sptr<BluetoothCall> btCall = reinterpret_cast<BluetoothCall *>(it->GetRefPtr());
+            if ((*it)->GetCallIndex() == index &&((*it)->GetSlotId() == slotId || (*it)->GetPhoneOrWatchDial() ==
+                static_cast<int32_t>(PhoneOrWatchDial::WATCH_DIAL)) && btCall->GetPhoneIndex() == phoneIndex) {
                 return (*it);
             }
         }
@@ -822,7 +859,7 @@ bool CallObjectManager::HasActivedCallExist(int32_t &callId, bool isIncludeVoipC
     std::list<sptr<CallBase>>::iterator it;
     for (it = callObjectPtrList_.begin(); it != callObjectPtrList_.end(); ++it) {
         if ((*it)->GetTelCallState() == TelCallState::CALL_STATUS_ACTIVE &&
-            ((isIncludeVoipCall && (*it)->isNonVirtualCall()) || (*it)->GetCallType() != CallType::TYPE_VOIP)) {
+            (isIncludeVoipCall && (*it)->GetCallType() != CallType::TYPE_VOIP)) {
             callId = (*it)->GetCallID();
             return true;
         }
@@ -843,8 +880,25 @@ int32_t CallObjectManager::GetCallNum(TelCallState callState, bool isIncludeVoip
     std::list<sptr<CallBase>>::iterator it;
     for (it = callObjectPtrList_.begin(); it != callObjectPtrList_.end(); ++it) {
         if ((*it)->GetTelCallState() == callState) {
-            if ((*it)->GetCallType() == CallType::TYPE_VOIP &&
-                (isIncludeVoipCall ? !(*it)->isNonVirtualCall() : true)) {
+            if (!isIncludeVoipCall && (*it)->GetCallType() == CallType::TYPE_VOIP) {
+                continue;
+            } else {
+                ++num;
+            }
+        }
+    }
+    TELEPHONY_LOGI("callState:%{public}d, num:%{public}d", callState, num);
+    return num;
+}
+
+int32_t CallObjectManager::GetCallCountForRemoteControl(TelCallState callState)
+{
+    int32_t num = 0;
+    std::lock_guard<ffrt::mutex> lock(listMutex_);
+    std::list<sptr<CallBase>>::iterator it;
+    for (it = callObjectPtrList_.begin(); it != callObjectPtrList_.end(); ++it) {
+        if ((*it)->GetTelCallState() == callState) {
+            if ((*it)->GetCallType() == CallType::TYPE_VOIP && !(*it)->IsRemoteControlEnable()) {
                 continue;
             }
             ++num;
@@ -854,15 +908,14 @@ int32_t CallObjectManager::GetCallNum(TelCallState callState, bool isIncludeVoip
     return num;
 }
 
-std::string CallObjectManager::GetCallNumber(TelCallState callState, bool isIncludeVoipCall)
+std::string CallObjectManager::GetPhoneNumber(TelCallState callState)
 {
     std::string number = "";
     std::lock_guard<ffrt::mutex> lock(listMutex_);
     std::list<sptr<CallBase>>::iterator it;
     for (it = callObjectPtrList_.begin(); it != callObjectPtrList_.end(); ++it) {
         if ((*it)->GetTelCallState() == callState) {
-            if ((*it)->GetCallType() == CallType::TYPE_VOIP &&
-                (isIncludeVoipCall ? !(*it)->isNonVirtualCall() : true)) {
+            if ((*it)->GetCallType() == CallType::TYPE_VOIP && !(*it)->IsRemoteControlEnable()) {
                 continue;
             }
             number = (*it)->GetAccountNumber();
@@ -880,14 +933,10 @@ std::vector<CallAttributeInfo> CallObjectManager::GetCallInfoList(int32_t slotId
     std::lock_guard<ffrt::mutex> lock(listMutex_);
     std::list<sptr<CallBase>>::iterator it;
     for (it = callObjectPtrList_.begin(); it != callObjectPtrList_.end(); ++it) {
-        if ((*it)->GetCallType() == CallType::TYPE_VOIP &&
-            (isIncludeVoipCall ? !(*it)->isNonVirtualCall() : true)) {
-            continue;
-        }
-
         (void)memset_s(&info, sizeof(CallAttributeInfo), 0, sizeof(CallAttributeInfo));
         (*it)->GetCallAttributeInfo(info);
-        if (info.accountId == slotId && info.callType != CallType::TYPE_OTT) {
+        if (info.accountId == slotId && info.callType != CallType::TYPE_OTT &&
+            (isIncludeVoipCall || info.callType != CallType::TYPE_VOIP)) {
             callVec.emplace_back(info);
         }
     }
@@ -1009,6 +1058,9 @@ sptr<CallBase> CallObjectManager::GetAudioLiveCall()
     if (call == nullptr) {
         call = GetForegroundLiveCall(true);
     }
+    if (call == nullptr) {
+        call = GetIncomingCall(true);
+    }
     return call;
 }
 
@@ -1064,13 +1116,10 @@ std::vector<CallAttributeInfo> CallObjectManager::GetAllCallInfoList(bool isIncl
             TELEPHONY_LOGE("call is nullptr");
             continue;
         }
-
-        if ((*it)->GetCallType() == CallType::TYPE_VOIP &&
-            (isIncludeVoipCall ? !(*it)->isNonVirtualCall() : true)) {
-                continue;
-        }
         (*it)->GetCallAttributeInfo(info);
-        callVec.emplace_back(info);
+        if (isIncludeVoipCall || info.callType != CallType::TYPE_VOIP) {
+            callVec.emplace_back(info);
+        }
     }
     std::vector<CallAttributeInfo> voipCallVec = GetVoipCallInfoList();
     for (CallAttributeInfo voipCall : voipCallVec) {
@@ -1135,6 +1184,7 @@ bool CallObjectManager::IsNeedSilentInDoNotDisturbMode()
     }
     return false;
 }
+
 #ifdef NOT_SUPPORT_MULTICALL
 bool CallObjectManager::HasBtCallWithDifferentNumber(const std::string &accountNumber)
 {
@@ -1148,6 +1198,88 @@ bool CallObjectManager::HasBtCallWithDifferentNumber(const std::string &accountN
         }
     }
     return false;
+}
+#endif
+
+bool CallObjectManager::HasRttCall()
+{
+#ifdef SUPPORT_RTT_CALL
+    std::lock_guard<ffrt::mutex> lock(listMutex_);
+    for (const auto& call : callObjectPtrList_) {
+        if (call == nullptr || call->GetCallType() != CallType::TYPE_IMS) {
+            continue;
+        }
+ 
+        sptr<IMSCall> imsCall = reinterpret_cast<IMSCall *>(call.GetRefPtr());
+        if (imsCall->GetRttState() == RttCallState::RTT_STATE_YES) {
+            return true;
+        }
+    }
+#endif
+    return false;
+}
+
+#ifdef CALL_MANAGER_CALL_TRANSFER
+bool CallObjectManager::HasTransferCall()
+{
+    std::lock_guard<ffrt::mutex> lock(listMutex_);
+    for (const sptr<CallBase> &call : callObjectPtrList_) {
+        if (call == nullptr) {
+            continue;
+        }
+
+        if (call->IsTransferCall()) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool CallObjectManager::HasNonTransferCall()
+{
+    std::lock_guard<ffrt::mutex> lock(listMutex_);
+    for (const sptr<CallBase> &call : callObjectPtrList_) {
+        if (call == nullptr) {
+            continue;
+        }
+
+        if (!call->IsTransferCall()) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+sptr<CallBase> CallObjectManager::GetIncomingBtTransferCall()
+{
+    std::lock_guard<ffrt::mutex> lock(listMutex_);
+    for (const sptr<CallBase> &call : callObjectPtrList_) {
+        if (call == nullptr || !call->IsTransferCall()) {
+            continue;
+        }
+        TelCallState callState = call->GetTelCallState();
+        if (callState == TelCallState::CALL_STATUS_INCOMING || callState == TelCallState::CALL_STATUS_WAITING) {
+            return call;
+        }
+    }
+    return nullptr;
+}
+
+sptr<CallBase> CallObjectManager::GetOtherBtTransferCall(int32_t excludeCallId)
+{
+    std::lock_guard<ffrt::mutex> lock(listMutex_);
+    for (const sptr<CallBase> &call : callObjectPtrList_) {
+        if (call == nullptr || !call->IsTransferCall()) {
+            continue;
+        }
+        if (call->GetCallID() == excludeCallId) {
+            continue;
+        }
+        return call;
+    }
+    return nullptr;
 }
 #endif
 } // namespace Telephony

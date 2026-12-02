@@ -46,17 +46,48 @@ bool AntiFraudCloudService::UploadPostRequest(const OHOS::AntiFraudService::Anti
 {
     auto &helper = DelayedRefSingleton<HsdrHelper>().GetInstance();
     std::string metaData = GeneratePayload(antiFraudResult);
+    if (metaData.empty()) {
+        TELEPHONY_LOGE("Failed to generate payload.");
+        return false;
+    }
+
+    auto auth = std::make_shared<std::string>();
+    if (!GetAuthAsync(metaData, auth)) {
+        TELEPHONY_LOGE("Failed to get auth.");
+        helper.DisconnectHsdr();
+        return false;
+    }
+
+    if (auth->empty()) {
+        TELEPHONY_LOGE("Auth is empty.");
+        helper.DisconnectHsdr();
+        return false;
+    }
+
+    return UploadToCloudAsync(metaData, *auth, antiFraudResult);
+}
+
+bool AntiFraudCloudService::GetAuthAsync(const std::string &metaData, std::shared_ptr<std::string> &auth)
+{
     std::weak_ptr<AntiFraudCloudService> weakPtr = shared_from_this();
     std::unique_lock<ffrt::mutex> lock(mutex_);
     isSettled_ = false;
-    std::string auth;
-    helper.ConnectHsdr([weakPtr, metaData, &auth](sptr<IRemoteObject> remoteObject) {
+
+    auto &helper = DelayedRefSingleton<HsdrHelper>().GetInstance();
+    helper.ConnectHsdr([weakPtr, metaData, wqAuth =
+        std::weak_ptr<std::string>(auth)](sptr<IRemoteObject> remoteObject) {
         auto ptr = weakPtr.lock();
-        if (ptr == nullptr) {
+        auto sqAuth = wqAuth.lock();
+        if (ptr == nullptr || sqAuth == nullptr) {
             auto &helper = DelayedRefSingleton<HsdrHelper>().GetInstance();
             helper.DisconnectHsdr();
+            if (ptr != nullptr) {
+                ptr->isSettled_ = true;
+                ptr->cv_.notify_all();
+            }
             return;
         }
+
         std::lock_guard<ffrt::mutex> lock(ptr->mutex_);
         auto pair = ptr->EncryptSync(metaData, remoteObject);
         auto ak = pair.first;
@@ -66,25 +97,26 @@ bool AntiFraudCloudService::UploadPostRequest(const OHOS::AntiFraudService::Anti
             ptr->cv_.notify_all();
             return;
         }
-        auth = ptr->GetAuthSync(metaData, ak, remoteObject);
+
+        *sqAuth = ptr->GetAuthSync(metaData, ak, remoteObject);
         ptr->isSettled_ = true;
         ptr->cv_.notify_all();
     });
 
     while (!isSettled_) {
         if (cv_.wait_for(lock, std::chrono::milliseconds(COMMON_TIME_OUT)) == ffrt::cv_status::timeout) {
-            TELEPHONY_LOGE("get auth timeout.");
-            helper.DisconnectHsdr();
+            TELEPHONY_LOGE("Get auth timeout.");
             return false;
         }
     }
+    return true;
+}
 
-    if (auth.empty()) {
-        TELEPHONY_LOGE("Failed to get auth.");
-        helper.DisconnectHsdr();
-        return false;
-    }
-
+bool AntiFraudCloudService::UploadToCloudAsync(const std::string &metaData, const std::string &auth,
+    const OHOS::AntiFraudService::AntiFraudResult &antiFraudResult)
+{
+    std::weak_ptr<AntiFraudCloudService> weakPtr = shared_from_this();
+    auto &helper = DelayedRefSingleton<HsdrHelper>().GetInstance();
     helper.ConnectHsdr([metaData, auth, antiFraudResult, weakPtr](sptr<IRemoteObject> remoteObject) {
         auto ptr = weakPtr.lock();
         if (ptr == nullptr) {
@@ -253,7 +285,7 @@ bool AntiFraudCloudService::ConnectCloudAsync(const std::string &metaData, const
     }
     HsdrProxy service(remoteObject);
     std::string boundary = GenerateRandomString(BOUNDARY_LENGTH);
-    std::map<std::string, std::string> headers = GenerateHeadersMap(auth, antiFraudResult.text, boundary);
+    std::map<std::string, std::string> headers = GenerateHeadersMap(auth, antiFraudResult.voiceText, boundary);
     std::ostringstream bodyStream;
     bodyStream << "--" << boundary << "\r\n" <<
         "Content-Disposition: form-data; name=\"meta-data\"\r\n" <<
@@ -264,7 +296,7 @@ bool AntiFraudCloudService::ConnectCloudAsync(const std::string &metaData, const
         "Content-Disposition: form-data; name=\"file-data\"; filename=\"file.txt\"\r\n" <<
         "Content-Type: text/plain\r\n" <<
         "\r\n" <<
-        antiFraudResult.text << "\r\n" <<
+        antiFraudResult.voiceText << "\r\n" <<
         "--" << boundary << "--";
     std::string body = bodyStream.str();
     std::string requestJson = GenerateRequestJson(headers, body);

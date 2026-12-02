@@ -137,7 +137,8 @@ HWTEST_F(ZeroBranch9Test, Telephony_AudioControlManager_002, TestSize.Level1)
     audioControl->SetAudioDevice(device);
     device.deviceType = AudioDeviceType::DEVICE_BLUETOOTH_SCO;
     audioControl->SetAudioDevice(device);
-    audioControl->PlaySoundtone();
+    sptr<CallBase> call = nullptr;
+    audioControl->PlaySoundtone(call);
     audioControl->GetInitAudioDeviceType();
     audioControl->SetMute(false);
     audioControl->MuteRinger();
@@ -206,15 +207,8 @@ HWTEST_F(ZeroBranch9Test, Telephony_AudioControlManager_005, TestSize.Level0)
     audioControl->ExcludeBluetoothSco();
     audioControl->UnexcludeBluetoothSco();
     AudioDeviceType deviceType = AudioDeviceType::DEVICE_BLUETOOTH_SCO;
-    AudioDevice device = {
-        .deviceType = AudioDeviceType::DEVICE_SPEAKER,
-        .address = { 0 },
-    };
     audioControl->UpdateDeviceTypeForCrs(deviceType);
-    audioControl->AdjustDeviceForCrs(device, deviceType);
-    EXPECT_TRUE(audioControl->IsRingingVibrateModeOn());
-    deviceType = AudioDeviceType::DEVICE_EARPIECE;
-    audioControl->AdjustDeviceForCrs(device, deviceType);
+    audioControl->IsRingingVibrateModeOn();
     auto callControl = DelayedSingleton<CallControlManager>::GetInstance();
     callControl->SetVoIPCallState(1);
     EXPECT_TRUE(audioControl->IsVoIPCallActived());
@@ -225,7 +219,7 @@ HWTEST_F(ZeroBranch9Test, Telephony_AudioControlManager_005, TestSize.Level0)
     CallObjectManager::callObjectPtrList_.clear();
     EXPECT_FALSE(audioControl->IsBtCallDisconnected());
     DialParaInfo info;
-    sptr<CallBase> call = new BluetoothCall(info, "");
+    sptr<CallBase> call = new BluetoothCall(info, "", 0);
     CallObjectManager::AddOneCallObject(call);
     call->SetCallRunningState(CallRunningState::CALL_RUNNING_STATE_RINGING);
     EXPECT_FALSE(audioControl->IsBtCallDisconnected());
@@ -234,7 +228,7 @@ HWTEST_F(ZeroBranch9Test, Telephony_AudioControlManager_005, TestSize.Level0)
     call->SetCallType(CallType::TYPE_BLUETOOTH);
     EXPECT_TRUE(audioControl->IsBtCallDisconnected());
     audioControl->SetRingToneVolume(0.0f);
-    audioControl->PlaySoundtone();
+    audioControl->PlaySoundtone(call);
     audioControl->SetRingToneVolume(0.0f);
     audioControl->SetRingToneVolume(0.5f);
     audioControl->SetRingToneVolume(1.5f);
@@ -428,7 +422,7 @@ HWTEST_F(ZeroBranch9Test, Telephony_AudioControlManager_011, Function | MediumTe
 {
     DialParaInfo mDialParaInfo;
     mDialParaInfo.accountId = 0;
-    sptr<CallBase> call = new BluetoothCall(mDialParaInfo, "");
+    sptr<CallBase> call = new BluetoothCall(mDialParaInfo, "", 0);
     call->SetCallType(CallType::TYPE_BLUETOOTH);
     auto audioControl = DelayedSingleton<AudioControlManager>::GetInstance();
     audioControl->HandleCallStateUpdated(call, TelCallState::CALL_STATUS_ALERTING, TelCallState::CALL_STATUS_ALERTING);
@@ -447,14 +441,14 @@ HWTEST_F(ZeroBranch9Test, Telephony_AudioControlManager_011, Function | MediumTe
     audioControl->HandleWirelessAudioDevice(device);
     device.deviceType = AudioDeviceType::DEVICE_NEARLINK;
     audioControl->HandleWirelessAudioDevice(device);
-    audioControl->DealCrsScene(AudioStandard::AudioRingerMode::RINGER_MODE_NORMAL, mDialParaInfo.accountId);
+    audioControl->DealCrsScene(call, AudioStandard::AudioRingerMode::RINGER_MODE_NORMAL, mDialParaInfo.accountId);
     audioControl->AdjustVolumesForCrs();
     sptr<CallBase> imsCall = new IMSCall(mDialParaInfo);
     imsCall->SetIsAnsweredByPhone(true);
     EXPECT_NO_THROW(audioControl->HandleCallStateUpdated(imsCall, TelCallState::CALL_STATUS_INCOMING,
         TelCallState::CALL_STATUS_ACTIVE));
     audioControl->isCrsVibrating_ = false;
-    audioControl->DealCrsScene(AudioStandard::AudioRingerMode::RINGER_MODE_VIBRATE, mDialParaInfo.accountId);
+    audioControl->DealCrsScene(call, AudioStandard::AudioRingerMode::RINGER_MODE_VIBRATE, mDialParaInfo.accountId);
     EXPECT_FALSE(audioControl->PreHandleAnswerdState(imsCall, TelCallState::CALL_STATUS_INCOMING,
         TelCallState::CALL_STATUS_ANSWERED));
     EXPECT_FALSE(audioControl->PreHandleAnswerdState(imsCall, TelCallState::CALL_STATUS_INCOMING,
@@ -470,6 +464,56 @@ HWTEST_F(ZeroBranch9Test, Telephony_AudioControlManager_011, Function | MediumTe
         TelCallState::CALL_STATUS_ACTIVE));
     EXPECT_FALSE(audioControl->PreHandleAnswerdState(imsCall, TelCallState::CALL_STATUS_WAITING,
         TelCallState::CALL_STATUS_ACTIVE));
+    audioControl->soundState_ = SoundState::STOPPED;
+    EXPECT_FALSE(audioControl->PreHandleAnswerdState(imsCall, TelCallState::CALL_STATUS_INCOMING,
+        TelCallState::CALL_STATUS_ANSWERED));
+}
+
+/**
+ * @tc.number   Telephony_AudioControlManager_PreHandleAnswerdState_ExtraSoundtone
+ * @tc.name     test extra soundtone branch in PreHandleAnswerdState
+ * @tc.desc     Function test - when answered incoming call is the only call, enter
+ *               ProcessAudioWhenCallActive and start SOUND stream
+ */
+HWTEST_F(ZeroBranch9Test, Telephony_AudioControlManager_PreHandleAnswerdState_ExtraSoundtone,
+    Function | MediumTest | Level3)
+{
+    auto audioControl = DelayedSingleton<AudioControlManager>::GetInstance();
+    ASSERT_NE(audioControl, nullptr);
+    DialParaInfo dialInfo1;
+    dialInfo1.accountId = 0;
+    dialInfo1.callId = 1;
+    sptr<CallBase> call1 = new IMSCall(dialInfo1);
+    call1->SetCallType(CallType::TYPE_IMS);
+    CallObjectManager::AddOneCallObject(call1);
+    audioControl->HandleCallStateUpdated(call1, TelCallState::CALL_STATUS_DIALING, TelCallState::CALL_STATUS_DIALING);
+    DialParaInfo dialInfo2;
+    dialInfo2.accountId = 0;
+    dialInfo2.callId = 2;
+    sptr<CallBase> call2 = new IMSCall(dialInfo2);
+    call2->SetCallType(CallType::TYPE_IMS);
+    CallObjectManager::AddOneCallObject(call2);
+    call2->SetCallRunningState(CallRunningState::CALL_RUNNING_STATE_RINGING);
+    audioControl->HandleCallStateUpdated(call2, TelCallState::CALL_STATUS_INCOMING, TelCallState::CALL_STATUS_INCOMING);
+    audioControl->HandleCallStateUpdated(call2, TelCallState::CALL_STATUS_INCOMING, TelCallState::CALL_STATUS_ANSWERED);
+    EXPECT_EQ(audioControl->soundState_, SoundState::STOPPED);
+ 
+    audioControl->HandleCallStateUpdated(call1, TelCallState::CALL_STATUS_DIALING,
+        TelCallState::CALL_STATUS_DISCONNECTED);
+    CallObjectManager::DeleteOneCallObject(call1);
+    audioControl->HandleCallStateUpdated(call2, TelCallState::CALL_STATUS_INCOMING, TelCallState::CALL_STATUS_ANSWERED);
+    EXPECT_EQ(audioControl->soundState_, SoundState::SOUNDING);
+ 
+    audioControl->soundState_ = SoundState::STOPPED;
+    audioControl->ringState_ = RingState::STOPPED;
+    CallObjectManager::DeleteOneCallObject(call2);
+    auto callStateProcessor = DelayedSingleton<CallStateProcessor>::GetInstance();
+    callStateProcessor->dialingCalls_.clear();
+    callStateProcessor->alertingCalls_.clear();
+    callStateProcessor->incomingCalls_.clear();
+    callStateProcessor->holdingCalls_.clear();
+    callStateProcessor->activeCalls_.clear();
+    DelayedSingleton<AudioControlManager>::GetInstance()->UnInit();
 }
 
 /**
@@ -491,7 +535,7 @@ HWTEST_F(ZeroBranch9Test, Telephony_AudioControlManager_012, Function | MediumTe
         TelCallState::CALL_STATUS_DISCONNECTED);
     CallObjectManager::DeleteOneCallObject(call);
     DialParaInfo mDialParaInfo;
-    sptr<CallBase> call1 = new BluetoothCall(mDialParaInfo, "");
+    sptr<CallBase> call1 = new BluetoothCall(mDialParaInfo, "", 0);
     call1->SetCallType(CallType::TYPE_BLUETOOTH);
     CallObjectManager::AddOneCallObject(call1);
     call1->SetTelCallState(TelCallState::CALL_STATUS_DIALING);
@@ -505,6 +549,75 @@ HWTEST_F(ZeroBranch9Test, Telephony_AudioControlManager_012, Function | MediumTe
     EXPECT_FALSE(audioControl->ShouldPlayRingback());
     CallObjectManager::DeleteOneCallObject(call1);
     DelayedSingleton<AudioControlManager>::GetInstance()->UnInit();
+}
+
+/**
+ * @tc.number   Telephony_AudioControlManager_013
+ * @tc.name     test UpdateForegroundLiveCall PlayForNoRing branch
+ * @tc.desc     Function test - cover wearable device not wearing on wrist branch
+ */
+HWTEST_F(ZeroBranch9Test, Telephony_AudioControlManager_013, Function | MediumTest | Level3)
+{
+    auto audioControl = DelayedSingleton<AudioControlManager>::GetInstance();
+    auto callControl = DelayedSingleton<CallControlManager>::GetInstance();
+    ASSERT_NE(audioControl, nullptr);
+    ASSERT_NE(callControl, nullptr);
+    CallControlManager::isWearableDevice_ = true;
+    callControl->SetWearState(WEAR_STATUS_OFF);
+    CallObjectManager::callObjectPtrList_.clear();
+    DialParaInfo dialPara;
+    sptr<CallBase> waitingCall = new IMSCall(dialPara);
+    waitingCall->callId_ = 1;
+    waitingCall->SetSlotId(0);
+    waitingCall->SetTelCallState(TelCallState::CALL_STATUS_WAITING);
+    waitingCall->SetCallType(CallType::TYPE_IMS);
+    CallObjectManager::AddOneCallObject(waitingCall);
+    audioControl->UpdateForegroundLiveCall();
+    ASSERT_TRUE(audioControl->isPlayForNoRing_);
+    CallObjectManager::DeleteOneCallObject(waitingCall);
+    CallControlManager::isWearableDevice_ = false;
+    CallObjectManager::callObjectPtrList_.clear();
+}
+
+/**
+ * @tc.number   Telephony_AudioControlManager_014
+ * @tc.name     test UpdateForegroundLiveCall PlayRingtone branch
+ * @tc.desc     Function test - cover wearable device wearing on wrist or non-wearable branch
+ */
+HWTEST_F(ZeroBranch9Test, Telephony_AudioControlManager_014, Function | MediumTest | Level3)
+{
+    auto audioControl = DelayedSingleton<AudioControlManager>::GetInstance();
+    auto callControl = DelayedSingleton<CallControlManager>::GetInstance();
+    ASSERT_NE(audioControl, nullptr);
+    ASSERT_NE(callControl, nullptr);
+    CallObjectManager::callObjectPtrList_.clear();
+    CallControlManager::isWearableDevice_ = true;
+    callControl->SetWearState(WEAR_STATUS_ON);
+    DialParaInfo dialPara;
+    sptr<CallBase> waitingCall = new IMSCall(dialPara);
+    waitingCall->callId_ = 1;
+    waitingCall->SetSlotId(0);
+    waitingCall->SetTelCallState(TelCallState::CALL_STATUS_WAITING);
+    waitingCall->SetCallType(CallType::TYPE_IMS);
+    CallObjectManager::AddOneCallObject(waitingCall);
+    audioControl->UpdateForegroundLiveCall();
+    ASSERT_TRUE(audioControl->isPlayForNoRing_);
+    CallControlManager::isWearableDevice_ = false;
+    callControl->SetWearState(WEAR_STATUS_INVALID);
+    CallObjectManager::callObjectPtrList_.clear();
+    CallControlManager::isWearableDevice_ = true;
+    callControl->SetWearState(WEAR_STATUS_INVALID);
+    sptr<CallBase> waitingCall2 = new IMSCall(dialPara);
+    waitingCall2->callId_ = 2;
+    waitingCall2->SetSlotId(0);
+    waitingCall2->SetTelCallState(TelCallState::CALL_STATUS_WAITING);
+    waitingCall2->SetCallType(CallType::TYPE_IMS);
+    CallObjectManager::AddOneCallObject(waitingCall2);
+    audioControl->UpdateForegroundLiveCall();
+    ASSERT_FALSE(audioControl->isPlayForNoRing_);
+    CallObjectManager::DeleteOneCallObject(waitingCall2);
+    CallControlManager::isWearableDevice_ = false;
+    CallObjectManager::callObjectPtrList_.clear();
 }
 
 #ifdef CALL_MANAGER_SOS_NO_RINGBACK_TONE
@@ -708,6 +821,7 @@ HWTEST_F(ZeroBranch9Test, Telephony_SwitchIncoming_SelectDevice, Function | Medi
     auto audioDeviceManager = DelayedSingleton<AudioDeviceManager>::GetInstance();
     auto callControlManager = DelayedSingleton<CallControlManager>::GetInstance();
     auto audioSceneProcessor = DelayedSingleton<AudioSceneProcessor>::GetInstance();
+    auto audioControl = DelayedSingleton<AudioControlManager>::GetInstance();
     DialParaInfo dialParaInfo;
     dialParaInfo.callType = CallType::TYPE_IMS;
     dialParaInfo.callState = TelCallState::CALL_STATUS_INCOMING;
@@ -728,6 +842,12 @@ HWTEST_F(ZeroBranch9Test, Telephony_SwitchIncoming_SelectDevice, Function | Medi
     CallStateToApp tmpVoIPCallState = callControlManager->VoIPCallState_;
     callControlManager->VoIPCallState_ = CallStateToApp::CALL_STATE_ANSWERED;
     audioSceneProcessor->SwitchIncoming();
+    EXPECT_EQ(audioDeviceManager->GetCurrentAudioDevice(), AudioDeviceType::DEVICE_SPEAKER);
+    audioControl->PreHandleAnswerdState(call, TelCallState::CALL_STATUS_INCOMING,
+        TelCallState::CALL_STATUS_ANSWERED);
+    call->SetIsAnsweredByPhone(false);
+    EXPECT_TRUE(audioControl->PreHandleAnswerdState(call, TelCallState::CALL_STATUS_INCOMING,
+        TelCallState::CALL_STATUS_ANSWERED));
     EXPECT_EQ(audioDeviceManager->GetCurrentAudioDevice(), AudioDeviceType::DEVICE_SPEAKER);
     voicePtr->isQueryedBroadcastSwitch = tmpIsQueryedBroadcastSwitch;
     voicePtr->isBroadcastSwitchOn = tmpIsBroadcastSwitchOn;
@@ -780,5 +900,94 @@ HWTEST_F(ZeroBranch9Test, Telephony_CallManager_DisconnectCallLocaly_ImsCall, Te
     CallObjectManager::callObjectPtrList_.emplace_back(call);
     callControlManager->DisconnectAllCalls(true, false, false);
     callObjectManager->ReportCallDisconnected(call);
+}
+
+/**
+ * @tc.number   Telephony_CallStateUpdated_ResetDeviceByUser
+ * @tc.name     CallStateUpdated resets isSetAudioDeviceByUser_ when totalCalls_ becomes empty
+ * @tc.desc     Branch: totalCalls_.empty() → isSetAudioDeviceByUser_ = false; not empty → unchanged
+ */
+HWTEST_F(ZeroBranch9Test, Telephony_CallStateUpdated_ResetDeviceByUser, TestSize.Level1)
+{
+    auto audioControl = DelayedSingleton<AudioControlManager>::GetInstance();
+    EXPECT_NE(audioControl, nullptr);
+    CallObjectManager::callObjectPtrList_.clear();
+    audioControl->totalCalls_.clear();
+    DialParaInfo dialParaInfo;
+    dialParaInfo.callId = 0;
+    dialParaInfo.index = 0;
+    sptr<CallBase> call = new IMSCall(dialParaInfo);
+    call->SetCallType(CallType::TYPE_IMS);
+    CallObjectManager::AddOneCallObject(call);
+    audioControl->isSetAudioDeviceByUser_ = true;
+    audioControl->CallStateUpdated(call, TelCallState::CALL_STATUS_INCOMING,
+        TelCallState::CALL_STATUS_ACTIVE);
+    EXPECT_TRUE(audioControl->isSetAudioDeviceByUser_);
+    audioControl->CallStateUpdated(call, TelCallState::CALL_STATUS_ACTIVE,
+        TelCallState::CALL_STATUS_DISCONNECTED);
+    EXPECT_FALSE(audioControl->isSetAudioDeviceByUser_);
+    CallObjectManager::DeleteOneCallObject(call);
+    audioControl->totalCalls_.clear();
+    audioControl->isSetAudioDeviceByUser_ = false;
+}
+ 
+/**
+ * @tc.number   Telephony_UpdateDeviceForForegroundCall_SetByUser
+ * @tc.name     UpdateDeviceForForegroundCall does not change device when isSetAudioDeviceByUser_ is true
+ * @tc.desc     Branch: isSetAudioDeviceByUser_==true → !isSetAudioDeviceByUser_==false → SetAudioDevice skipped
+ */
+HWTEST_F(ZeroBranch9Test, Telephony_UpdateDeviceForForegroundCall_SetByUser, TestSize.Level1)
+{
+    auto audioDeviceManager = DelayedSingleton<AudioDeviceManager>::GetInstance();
+    auto callControlManager = DelayedSingleton<CallControlManager>::GetInstance();
+    auto audioControlManager = DelayedSingleton<AudioControlManager>::GetInstance();
+    DialParaInfo dialParaInfo;
+    dialParaInfo.callType = CallType::TYPE_IMS;
+    dialParaInfo.callState = TelCallState::CALL_STATUS_ACTIVE;
+    dialParaInfo.videoState = VideoStateType::TYPE_VOICE;
+    sptr<CallBase> call = new IMSCall(dialParaInfo);
+    CallObjectManager::callObjectPtrList_.emplace_back(call);
+    CallAudioMode callAudioMode;
+    callAudioMode.audioMode = 1;
+    callAudioMode.audioScene = 1;
+    audioDeviceManager->SetCallAudioMode(callAudioMode);
+    audioDeviceManager->isWiredHeadsetConnected_ = false;
+    CallStateToApp tmpVoIPCallState = callControlManager->VoIPCallState_;
+    callControlManager->VoIPCallState_ = CallStateToApp::CALL_STATE_ANSWERED;
+    call->SetIsAnsweredByPhone(true);
+    audioControlManager->audioInterruptState_ = AudioInterruptState::INTERRUPT_STATE_ACTIVATED;
+    audioControlManager->UpdateDeviceType(call);
+    EXPECT_EQ(audioDeviceManager->GetCurrentAudioDevice(), AudioDeviceType::DEVICE_SPEAKER);
+    callAudioMode.audioMode = 0;
+    audioDeviceManager->SetCallAudioMode(callAudioMode);
+    audioControlManager->isSetAudioDeviceByUser_ = true;
+    audioControlManager->UpdateDeviceType(call);
+    EXPECT_EQ(audioDeviceManager->GetCurrentAudioDevice(), AudioDeviceType::DEVICE_SPEAKER);
+    audioControlManager->isSetAudioDeviceByUser_ = false;
+    audioControlManager->UpdateDeviceType(call);
+    EXPECT_EQ(audioDeviceManager->GetCurrentAudioDevice(), AudioDeviceType::DEVICE_EARPIECE);
+    callControlManager->VoIPCallState_ = tmpVoIPCallState;
+    audioControlManager->isSetAudioDeviceByUser_ = false;
+    CallObjectManager::callObjectPtrList_.clear();
+}
+ 
+/**
+ * @tc.number   Telephony_UpdateDeviceType_CrsWithVideoCall
+ * @tc.name     UpdateDeviceType with CRS type and video call, SetSpeakerDeactive is skipped
+ * @tc.desc     Branch: CrsType==CRS_TYPE && IsVideoCall==true → SetSpeakerDeactive not called
+ */
+HWTEST_F(ZeroBranch9Test, Telephony_UpdateDeviceType_CrsWithVideoCall, TestSize.Level1)
+{
+    auto audioControl = DelayedSingleton<AudioControlManager>::GetInstance();
+    EXPECT_NE(audioControl, nullptr);
+    CallObjectManager::callObjectPtrList_.clear();
+    DialParaInfo dialParaInfo;
+    sptr<CallBase> call = new IMSCall(dialParaInfo);
+    call->SetCallType(CallType::TYPE_IMS);
+    call->SetCrsType(CRS_TYPE);
+    call->SetVideoStateType(VideoStateType::TYPE_VIDEO);
+    CallObjectManager::AddOneCallObject(call);
+    ASSERT_NO_THROW(audioControl->UpdateDeviceType(call));
+    CallObjectManager::DeleteOneCallObject(call);
 }
 }

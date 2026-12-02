@@ -28,7 +28,6 @@
 #include "call_control_manager.h"
 #include "ims_call.h"
 #include "voip_call.h"
-#include "incoming_flash_reminder.h"
 #include "nativetoken_kit.h"
 #include "nearlink_call_client.h"
 #include "telephony_errors.h"
@@ -417,7 +416,7 @@ HWTEST_F(ZeroBranch10Test, Telephony_AudioControlManager_001, TestSize.Level0)
 #ifdef SUPPORT_HEARING_AID
     EXPECT_TRUE(audioControlManager->IsExternalAudioDevice(AudioDeviceType::DEVICE_BLUETOOTH_HEARING_AID));
 #endif
-    EXPECT_TRUE(audioControlManager->DealCrsScene(AudioStandard::AudioRingerMode::RINGER_MODE_NORMAL, 0));
+    EXPECT_TRUE(audioControlManager->DealCrsScene(call, AudioStandard::AudioRingerMode::RINGER_MODE_NORMAL, 0));
 }
 
 /**
@@ -665,26 +664,6 @@ HWTEST_F(ZeroBranch10Test, Telephony_AudioProxy_002, TestSize.Level0)
 }
 
 /**
- * @tc.number   Telephony_IncomingFlashReminder_001
- * @tc.name     test IncomingFlashReminder
- * @tc.desc     Function test
- */
-HWTEST_F(ZeroBranch10Test, Telephony_IncomingFlashReminder_001, TestSize.Level1)
-{
-    DelayedSingleton<CallControlManager>::GetInstance()->incomingFlashReminder_ = nullptr;
-    DelayedSingleton<CallControlManager>::GetInstance()->StartFlashRemind();
-    DelayedSingleton<CallControlManager>::GetInstance()->StopFlashRemind();
-    auto runner = AppExecFwk::EventRunner::Create("handler_incoming_flash_reminder");
-    DelayedSingleton<CallControlManager>::GetInstance()->incomingFlashReminder_ =
-        std::make_shared<IncomingFlashReminder>(runner, nullptr);
-    DelayedSingleton<CallControlManager>::GetInstance()->StopFlashRemind();
-    DelayedSingleton<CallControlManager>::GetInstance()->StartFlashRemind();
-    DelayedSingleton<CallControlManager>::GetInstance()->StopFlashRemind();
-    DelayedSingleton<CallControlManager>::GetInstance()->ClearFlashReminder();
-    EXPECT_EQ(DelayedSingleton<CallControlManager>::GetInstance()->incomingFlashReminder_, nullptr);
-}
-
-/**
  * @tc.number   Telephony_MuteRinger_001
  * @tc.name     test MuteRinger
  * @tc.desc     Function test
@@ -882,5 +861,45 @@ HWTEST_F(ZeroBranch10Test, CallManagerServiceStub_SetCallAudioMode_ValidTest, Te
     data.WriteInt32(mode);
     data.WriteInt32(scenarios);
     EXPECT_NE(serviceStub->OnSetCallAudioMode(data, reply), ret);
+}
+
+/**
+ * @tc.number   Telephony_SetTelCallState_RollbackGuard_001
+ * @tc.name     test SetTelCallState rollback guard after disconnecting
+ * @tc.desc     State machine must not rollback from DISCONNECTING/DISCONNECTED to non-terminal states,
+ *              to avoid contradictory NotifyCallStateUpdated (e.g. 3->7 followed by 0->6)
+ */
+HWTEST_F(ZeroBranch10Test, Telephony_SetTelCallState_RollbackGuard_001, Function | MediumTest | Level1)
+{
+    DialParaInfo info;
+    sptr<CallBase> call = new IMSCall(info);
+    EXPECT_NE(call, nullptr);
+    EXPECT_EQ(call->SetTelCallState(TelCallState::CALL_STATUS_DIALING), TELEPHONY_SUCCESS);
+    EXPECT_EQ(call->SetTelCallState(TelCallState::CALL_STATUS_ALERTING), TELEPHONY_SUCCESS);
+    EXPECT_EQ(call->SetTelCallState(TelCallState::CALL_STATUS_DISCONNECTING), TELEPHONY_SUCCESS);
+    EXPECT_EQ(call->SetTelCallState(TelCallState::CALL_STATUS_ALERTING), CALL_ERR_NOT_NEW_STATE);
+    EXPECT_EQ(call->SetTelCallState(TelCallState::CALL_STATUS_ACTIVE), CALL_ERR_NOT_NEW_STATE);
+    EXPECT_EQ(call->GetTelCallState(), TelCallState::CALL_STATUS_DISCONNECTING);
+    EXPECT_EQ(call->SetTelCallState(TelCallState::CALL_STATUS_DISCONNECTED), TELEPHONY_SUCCESS);
+    EXPECT_EQ(call->SetTelCallState(TelCallState::CALL_STATUS_ACTIVE), CALL_ERR_NOT_NEW_STATE);
+    EXPECT_EQ(call->GetTelCallState(), TelCallState::CALL_STATUS_DISCONNECTED);
+}
+
+/**
+ * @tc.number   Telephony_SetTelCallState_DuplicateState_001
+ * @tc.name     test SetTelCallState keep disconnecting state on duplicate setting
+ * @tc.desc     When a concurrent flow repeats DISCONNECTING, the stored state must remain
+ *              consistent so later DISCONNECTED notification carries priorState=DISCONNECTING
+ */
+HWTEST_F(ZeroBranch10Test, Telephony_SetTelCallState_DuplicateState_001, Function | MediumTest | Level1)
+{
+    DialParaInfo info;
+    sptr<CallBase> call = new IMSCall(info);
+    EXPECT_NE(call, nullptr);
+    EXPECT_EQ(call->SetTelCallState(TelCallState::CALL_STATUS_DIALING), TELEPHONY_SUCCESS);
+    EXPECT_EQ(call->SetTelCallState(TelCallState::CALL_STATUS_DISCONNECTING), TELEPHONY_SUCCESS);
+    EXPECT_EQ(call->SetTelCallState(TelCallState::CALL_STATUS_DISCONNECTING), CALL_ERR_NOT_NEW_STATE);
+    EXPECT_EQ(call->GetTelCallState(), TelCallState::CALL_STATUS_DISCONNECTING);
+    EXPECT_EQ(call->GetCallRunningState(), CallRunningState::CALL_RUNNING_STATE_ENDING);
 }
 }

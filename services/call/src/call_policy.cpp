@@ -139,9 +139,16 @@ int32_t CallPolicy::ValidateVideoState(VideoStateType videoState)
 int32_t CallPolicy::CheckCallLimit(bool isEcc, VideoStateType videoState)
 {
     if (!isEcc) {
+#ifdef CALL_MANAGER_CALL_TRANSFER
+        if (CallObjectManager::HasTransferCall()) {
+            TELEPHONY_LOGE("CallPolicy::CheckCallLimit CALL_ERR_TRANSFER_CALL_ALIVE_FORBIDDEN_DIAL");
+            return CALL_ERR_TRANSFER_CALL_ALIVE_FORBIDDEN_DIAL;
+        }
         if (IsVoiceCallValid(videoState) != TELEPHONY_SUCCESS || HasNewCall() != TELEPHONY_SUCCESS) {
             return CALL_ERR_CALL_COUNTS_EXCEED_LIMIT;
         }
+#endif
+
         bool hasEccCall = false;
         if (HasEmergencyCall(hasEccCall) == TELEPHONY_ERR_SUCCESS && hasEccCall) {
             TELEPHONY_LOGE("during emergency call, calling is prohibited");
@@ -163,20 +170,23 @@ int32_t CallPolicy::SuperPrivacyMode(std::u16string &number, AppExecFwk::PacMap 
     if (dialScene == DialScene::CALL_EMERGENCY) {
         return HasNormalCall(isEcc, slotId, callType);
     }
-    bool currentIsSuperPrivacyMode = DelayedSingleton<CallSuperPrivacyControlManager>::GetInstance()->
-        GetCurrentIsSuperPrivacyMode();
-    TELEPHONY_LOGI("call policy currentIsSuperPrivacyMode:%{public}d", currentIsSuperPrivacyMode);
-    if (currentIsSuperPrivacyMode) {
+    auto callSuperPrivacyControlManager = DelayedSingleton<CallSuperPrivacyControlManager>::GetInstance();
+    if (callSuperPrivacyControlManager == nullptr) {
+        return HasNormalCall(isEcc, slotId, callType);
+    }
+    bool canCallWithPrivacyPolicy = callSuperPrivacyControlManager->CanCallWithSuperPrivacyPolicy();
+    if (!canCallWithPrivacyPolicy) {
         int32_t videoState = extras.GetIntValue("videoState");
         int32_t dialType = extras.GetIntValue("dialType");
         int32_t dialScene = extras.GetIntValue("dialScene");
-        int32_t spCallType = extras.GetIntValue("callType");
-        DelayedSingleton<CallDialog>::GetInstance()->DialogConnectPrivpacyModeExtension("SUPER_PRIVACY_MODE",
+        int32_t spCallType = static_cast<int32_t>(callType);
+        DelayedSingleton<CallDialog>::GetInstance()->DialogConnectPrivacyModeExtension("SUPER_PRIVACY_MODE",
             number, accountId, videoState, dialType, dialScene, spCallType, true);
         return CALL_ERR_DIAL_FAILED;
     }
     return HasNormalCall(isEcc, slotId, callType);
 }
+
 int32_t CallPolicy::HasNormalCall(bool isEcc, int32_t slotId, CallType callType)
 {
     if (isEcc || callType == CallType::TYPE_SATELLITE || callType == CallType::TYPE_BLUETOOTH) {

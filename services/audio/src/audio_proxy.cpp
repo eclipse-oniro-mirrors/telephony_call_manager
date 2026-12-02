@@ -146,6 +146,7 @@ void AudioProxy::PreventInterruption(VibrationType type)
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(LOOP_DURATION_2S));
             if (audioProxyPtr->needVibrate_) {
+                Sensors::SetUsage(VIBRATOR_USAGE_MAP.at(type));
                 Sensors::StartVibrator(EFFECT_ID_MAP.at(type).c_str());
             }
         }
@@ -543,11 +544,6 @@ bool AudioPreferDeviceChangeCallback::IsDistributedDeviceSelected(
                 CallObjectManager::GetCallNum(TelCallState::CALL_STATUS_ACTIVE, false) > 0) {
                 DelayedSingleton<AudioDeviceManager>::GetInstance()->CheckAndSwitchDistributedAudioDevice();
             }
-            return true;
-        }
-        if (DelayedSingleton<DistributedCallManager>::GetInstance()->IsDistributedCarDeviceOnline() &&
-            LOCAL_DEVICE == networkId && (*iter)->deviceType_ == AudioStandard::DEVICE_TYPE_EARPIECE) {
-            TELEPHONY_LOGI("filter local earpiece.");
             return true;
         }
     }

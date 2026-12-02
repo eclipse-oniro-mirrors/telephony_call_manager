@@ -20,6 +20,8 @@
 #include "audio_proxy.h"
 #include "bluetooth_call_service.h"
 #include "call_ability_report_proxy.h"
+#include "call_data_base_helper.h"
+#include "call_dialog.h"
 #include "call_manager_dump_helper.h"
 #include "call_manager_errors.h"
 #include "call_manager_hisysevent.h"
@@ -38,6 +40,7 @@
 #include "distributed_call_manager.h"
 #include "call_earthquake_alarm_subscriber.h"
 #include "want_params_wrapper.h"
+#include "settings_datashare_helper.h"
 #include "string_wrapper.h"
 #include "bluetooth_call_connection.h"
 #ifdef SUPPORT_DSOFTBUS
@@ -67,6 +70,7 @@ static constexpr const char *OHOS_PERMISSION_READ_CALL_LOG = "ohos.permission.RE
 static constexpr const char *OHOS_PERMISSION_WRITE_CALL_LOG = "ohos.permission.WRITE_CALL_LOG";
 static constexpr const char *OHOS_PERMISSION_MANAGE_CALL_FOR_DEVICES = "ohos.permission.MANAGE_CALL_FOR_DEVICES";
 static constexpr const char *OHOS_PERMISSION_GET_CALL_TRANSFER_INFO = "ohos.permission.GET_CALL_TRANSFER_INFO";
+static constexpr const char *OHOS_PERMISSION_DIRECT_CALL = "ohos.permission.DIRECT_CALL";
 static constexpr const char *OHOS_PERMISSION_SEND_MESSAGES = "ohos.permission.SEND_MESSAGES";
 static constexpr const char *SLOT_ID = "accountId";
 static constexpr const char *CALL_TYPE = "callType";
@@ -274,12 +278,10 @@ int32_t CallManagerService::RegisterCallBack(const sptr<ICallAbilityCallback> &c
 
 int32_t CallManagerService::UnRegisterCallBack()
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
-    if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_SET_TELEPHONY_STATE)) {
-        TELEPHONY_LOGE("Permission denied!");
+    if (!CheckSetTelephonyStatePermission()) {
         return TELEPHONY_ERR_PERMISSION_ERR;
     }
     return DelayedSingleton<CallAbilityReportProxy>::GetInstance()->UnRegisterCallBack(GetBundleInfo());
@@ -287,8 +289,7 @@ int32_t CallManagerService::UnRegisterCallBack()
 
 int32_t CallManagerService::ObserverOnCallDetailsChange()
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
     if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_SET_TELEPHONY_STATE) &&
@@ -306,12 +307,27 @@ int32_t CallManagerService::ObserverOnCallDetailsChange()
 
 int32_t CallManagerService::DialCall(std::u16string number, AppExecFwk::PacMap &extras)
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
     DelayedSingleton<CallManagerHisysevent>::GetInstance()->SetDialStartTime();
     StartAsyncTrace(HITRACE_TAG_OHOS, "DialCall", getpid());
+    if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_PLACE_CALL)) {
+        TELEPHONY_LOGE("Permission denied!");
+        CallManagerHisysevent::WriteDialCallFaultEvent(extras.GetIntValue(SLOT_ID), extras.GetIntValue(CALL_TYPE),
+            extras.GetIntValue(VIDEO_STATE), TELEPHONY_ERR_PERMISSION_ERR, OHOS_PERMISSION_PLACE_CALL);
+        FinishAsyncTrace(HITRACE_TAG_OHOS, "DialCall", getpid());
+        return TELEPHONY_ERR_PERMISSION_ERR;
+    }
+    int32_t ret = DialCallCore(number, extras);
+    if (ret != TELEPHONY_SUCCESS) {
+        FinishAsyncTrace(HITRACE_TAG_OHOS, "DialCall", getpid());
+    }
+    return ret;
+}
+ 
+int32_t CallManagerService::DialCallCore(std::u16string number, AppExecFwk::PacMap &extras)
+{
     int32_t uid = IPCSkeleton::GetCallingUid();
     std::string bundleName = "";
     TelephonyPermission::GetBundleNameByUid(uid, bundleName);
@@ -319,13 +335,6 @@ int32_t CallManagerService::DialCall(std::u16string number, AppExecFwk::PacMap &
     challengeTokenMgr_.FillExtrasFromChallengeToken(Str16ToStr8(number), extras);
     if (extras.GetBooleanValue("btSlotIdUnknown", false)) {
         BtCallWaitSlotId(extras, number);
-    }
-    if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_PLACE_CALL)) {
-        TELEPHONY_LOGE("Permission denied!");
-        CallManagerHisysevent::WriteDialCallFaultEvent(extras.GetIntValue(SLOT_ID), extras.GetIntValue(CALL_TYPE),
-            extras.GetIntValue(VIDEO_STATE), TELEPHONY_ERR_PERMISSION_ERR, OHOS_PERMISSION_PLACE_CALL);
-        FinishAsyncTrace(HITRACE_TAG_OHOS, "DialCall", getpid());
-        return TELEPHONY_ERR_PERMISSION_ERR;
     }
 #ifdef OHOS_BUILD_ENABLE_TELEPHONY_CUST
     if (TELEPHONY_CUST_WRAPPER.isChangeDialNumberToTwEmc_ != nullptr &&
@@ -346,14 +355,98 @@ int32_t CallManagerService::DialCall(std::u16string number, AppExecFwk::PacMap &
             DelayedSingleton<CallManagerHisysevent>::GetInstance()->GetErrorDescription(ret, errordesc);
             CallManagerHisysevent::WriteDialCallFaultEvent(extras.GetIntValue(SLOT_ID), extras.GetIntValue(CALL_TYPE),
                 extras.GetIntValue(VIDEO_STATE), ret, errordesc);
-            FinishAsyncTrace(HITRACE_TAG_OHOS, "DialCall", getpid());
         }
         return ret;
     } else {
         TELEPHONY_LOGE("callControlManagerPtr_ is nullptr!");
-        FinishAsyncTrace(HITRACE_TAG_OHOS, "DialCall", getpid());
         return TELEPHONY_ERR_LOCAL_PTR_NULL;
     }
+}
+
+int32_t CallManagerService::MakeDirectCall(std::string number)
+{
+    if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_DIRECT_CALL)) {
+        TELEPHONY_LOGE("Permission denied!");
+        return TELEPHONY_ERR_PERMISSION_ERR;
+    }
+#ifdef SUPPORT_DSOFTBUS
+    auto dcMgrInstance = DelayedSingleton<DistributedCommunicationManager>::GetInstance();
+    if (dcMgrInstance != nullptr && dcMgrInstance->IsSinkRole() && dcMgrInstance->IsConnected()) {
+        return TELEPHONY_ERR_FAIL;
+    }
+#endif
+    std::string newPhoneNum =
+        DelayedSingleton<CallNumberUtils>::GetInstance()->RemoveSeparatorsPhoneNumber(number);
+    bool isMMiCode = DelayedSingleton<CellularCallConnection>::GetInstance()->IsMmiCode(0, newPhoneNum);
+    if (isMMiCode) {
+        TELEPHONY_LOGE("Mmi code not support");
+        return TELEPHONY_ERR_ARGUMENT_INVALID;
+    }
+    auto callerToken = IPCSkeleton::GetCallingTokenID();
+    int32_t ret = PrivacyKit::AddPermissionUsedRecord(callerToken, OHOS_PERMISSION_DIRECT_CALL, 1, 0);
+    if (ret != 0) {
+        TELEPHONY_LOGE("AddPermissionUsedRecord failed for granted permission!");
+    }
+    std::vector<IccAccountInfo> iccAccountInfoList;
+    ret = CoreServiceClient::GetInstance().GetActiveSimAccountInfoList(iccAccountInfoList);
+    bool isMultiSim = (ret == TELEPHONY_SUCCESS && iccAccountInfoList.size() >= 2);
+    int32_t defaultVoiceSlotId = CoreServiceClient::GetInstance().GetDefaultVoiceSlotId();
+    bool isDefaultVoiceSlotIdValid =
+        DelayedSingleton<CallNumberUtils>::GetInstance()->IsValidSlotId(defaultVoiceSlotId);
+    bool isTstsModeEnabled = (ret == TELEPHONY_SUCCESS && iccAccountInfoList.size() == 3);
+    bool isBackupSlotIdValid = false;
+    if (isTstsModeEnabled) {
+        isBackupSlotIdValid = IsBackupSlotIdValid();
+    }
+    if (!isMultiSim || (isDefaultVoiceSlotIdValid && !isBackupSlotIdValid)) {
+        TELEPHONY_LOGI("dial directly");
+        int32_t accountId = iccAccountInfoList.size() == 1 ? iccAccountInfoList[0].slotIndex : defaultVoiceSlotId;
+        AppExecFwk::PacMap extras;
+        extras.PutIntValue(SLOT_ID, accountId);
+        ret = DialCallCore(Str8ToStr16(number), extras);
+        return ret;
+    }
+    return StartContactsDialog(number);
+}
+
+bool CallManagerService::IsBackupSlotIdValid()
+{
+    auto datashareHelper = SettingsDataShareHelper::GetInstance();
+    if (datashareHelper == nullptr) {
+        TELEPHONY_LOGE("datashareHelper is nullptr!");
+        return false;
+    } else {
+        std::string backupVoiceSlotId {"-1"};
+        OHOS::Uri uri("datashare:///com.ohos.settingsdata/entry/settingsdata/"
+                        "SETTINGSDATA?Proxy=true&key=backup_voice_slot_id");
+        datashareHelper->Query(uri, "backup_voice_slot_id", backupVoiceSlotId);
+        int32_t backupSlotId = static_cast<int32_t>(std::strtol(backupVoiceSlotId.c_str(), nullptr, 10));
+        return DelayedSingleton<CallNumberUtils>::GetInstance()->IsValidSlotId(backupSlotId);
+    }
+}
+
+int32_t CallManagerService::StartContactsDialog(std::string number)
+{
+    bool isAirplaneModeOn = false;
+    std::shared_ptr<CallDataBaseHelper> callDataPtr = DelayedSingleton<CallDataBaseHelper>::GetInstance();
+    if (callDataPtr == nullptr) {
+        TELEPHONY_LOGE("callDataPtr is nullptr");
+        return TELEPHONY_ERR_LOCAL_PTR_NULL;
+    }
+    int32_t ret = callDataPtr->GetAirplaneMode(isAirplaneModeOn);
+    if (ret == TELEPHONY_SUCCESS && isAirplaneModeOn) {
+        DelayedSingleton<CallDialog>::GetInstance()->DialogConnectExtension("CALL_FAILED_IN_AIRPLANE_MODE");
+        return TELEPHONY_ERR_AIRPLANE_MODE_ON;
+    }
+    int32_t uid = IPCSkeleton::GetCallingUid();
+    std::string bundleName = "";
+    TelephonyPermission::GetBundleNameByUid(uid, bundleName);
+    std::string identity = IPCSkeleton::ResetCallingIdentity();
+    dialogAbilityConnection_ = sptr<DialogAbilityConnection>::MakeSptr();
+    ret = dialogAbilityConnection_->OpenSystemDialog("com.ohos.contacts", "DirectDialogExtensionAbility",
+        number, bundleName);
+    IPCSkeleton::SetCallingIdentity(identity);
+    return ret;
 }
 
 void CallManagerService::BtCallWaitSlotId(AppExecFwk::PacMap &dialInfo, const std::u16string &number)
@@ -373,8 +466,7 @@ void CallManagerService::BtCallWaitSlotId(AppExecFwk::PacMap &dialInfo, const st
 
 int32_t CallManagerService::MakeCall(std::string number)
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
     std::string identity = IPCSkeleton::ResetCallingIdentity();
@@ -396,8 +488,7 @@ int32_t CallManagerService::MakeCall(std::string number)
 
 int32_t CallManagerService::AnswerCall(int32_t callId, int32_t videoState, bool isRTT)
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
     if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_ANSWER_CALL)) {
@@ -417,8 +508,7 @@ int32_t CallManagerService::AnswerCall(int32_t callId, int32_t videoState, bool 
 
 int32_t CallManagerService::RejectCall(int32_t callId, bool rejectWithMessage, std::u16string textMessage)
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
     if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_ANSWER_CALL) &&
@@ -442,8 +532,7 @@ int32_t CallManagerService::RejectCall(int32_t callId, bool rejectWithMessage, s
 
 int32_t CallManagerService::HangUpCall(int32_t callId)
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
     if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_ANSWER_CALL) &&
@@ -473,8 +562,7 @@ int32_t CallManagerService::GetCallState()
 
 int32_t CallManagerService::HoldCall(int32_t callId)
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
     if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_ANSWER_CALL)) {
@@ -491,8 +579,7 @@ int32_t CallManagerService::HoldCall(int32_t callId)
 
 int32_t CallManagerService::UnHoldCall(int32_t callId)
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
     if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_ANSWER_CALL)) {
@@ -509,8 +596,7 @@ int32_t CallManagerService::UnHoldCall(int32_t callId)
 
 int32_t CallManagerService::SwitchCall(int32_t callId)
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
     if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_ANSWER_CALL)) {
@@ -542,8 +628,7 @@ bool CallManagerService::HasCall(const bool isInCludeVoipCall)
 
 int32_t CallManagerService::IsNewCallAllowed(bool &enabled)
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
     if (callControlManagerPtr_ != nullptr) {
@@ -556,8 +641,7 @@ int32_t CallManagerService::IsNewCallAllowed(bool &enabled)
 
 int32_t CallManagerService::RegisterVoipCallManagerCallback()
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
     if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_GET_TELEPHONY_STATE)) {
@@ -577,8 +661,7 @@ int32_t CallManagerService::RegisterVoipCallManagerCallback()
 
 int32_t CallManagerService::UnRegisterVoipCallManagerCallback()
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
     if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_GET_TELEPHONY_STATE)) {
@@ -591,12 +674,10 @@ int32_t CallManagerService::UnRegisterVoipCallManagerCallback()
 
 int32_t CallManagerService::IsRinging(bool &enabled)
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
-    if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_SET_TELEPHONY_STATE)) {
-        TELEPHONY_LOGE("Permission denied!");
+    if (!CheckSetTelephonyStatePermission()) {
         return TELEPHONY_ERR_PERMISSION_ERR;
     }
     if (callControlManagerPtr_ != nullptr) {
@@ -609,8 +690,7 @@ int32_t CallManagerService::IsRinging(bool &enabled)
 
 int32_t CallManagerService::IsInEmergencyCall(bool &enabled)
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
     if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_GET_TELEPHONY_STATE)) {
@@ -627,12 +707,10 @@ int32_t CallManagerService::IsInEmergencyCall(bool &enabled)
 
 int32_t CallManagerService::StartDtmf(int32_t callId, char str)
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
-    if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_SET_TELEPHONY_STATE)) {
-        TELEPHONY_LOGE("Permission denied!");
+    if (!CheckSetTelephonyStatePermission()) {
         return TELEPHONY_ERR_PERMISSION_ERR;
     }
     if (callControlManagerPtr_ != nullptr) {
@@ -645,12 +723,10 @@ int32_t CallManagerService::StartDtmf(int32_t callId, char str)
 
 int32_t CallManagerService::StopDtmf(int32_t callId)
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
-    if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_SET_TELEPHONY_STATE)) {
-        TELEPHONY_LOGE("Permission denied!");
+    if (!CheckSetTelephonyStatePermission()) {
         return TELEPHONY_ERR_PERMISSION_ERR;
     }
     if (callControlManagerPtr_ != nullptr) {
@@ -663,12 +739,10 @@ int32_t CallManagerService::StopDtmf(int32_t callId)
 
 int32_t CallManagerService::PostDialProceed(int32_t callId, bool proceed)
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
-    if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_SET_TELEPHONY_STATE)) {
-        TELEPHONY_LOGE("Permission denied!");
+    if (!CheckSetTelephonyStatePermission()) {
         return TELEPHONY_ERR_PERMISSION_ERR;
     }
     if (callControlManagerPtr_ != nullptr) {
@@ -681,8 +755,7 @@ int32_t CallManagerService::PostDialProceed(int32_t callId, bool proceed)
 
 int32_t CallManagerService::GetCallWaiting(int32_t slotId)
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
     if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_GET_TELEPHONY_STATE)) {
@@ -699,12 +772,10 @@ int32_t CallManagerService::GetCallWaiting(int32_t slotId)
 
 int32_t CallManagerService::SetCallWaiting(int32_t slotId, bool activate)
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
-    if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_SET_TELEPHONY_STATE)) {
-        TELEPHONY_LOGE("Permission denied!");
+    if (!CheckSetTelephonyStatePermission()) {
         return TELEPHONY_ERR_PERMISSION_ERR;
     }
     if (callControlManagerPtr_ != nullptr) {
@@ -717,8 +788,7 @@ int32_t CallManagerService::SetCallWaiting(int32_t slotId, bool activate)
 
 int32_t CallManagerService::GetCallRestriction(int32_t slotId, CallRestrictionType type)
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
     if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_GET_TELEPHONY_STATE)) {
@@ -735,12 +805,10 @@ int32_t CallManagerService::GetCallRestriction(int32_t slotId, CallRestrictionTy
 
 int32_t CallManagerService::SetCallRestriction(int32_t slotId, CallRestrictionInfo &info)
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
-    if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_SET_TELEPHONY_STATE)) {
-        TELEPHONY_LOGE("Permission denied!");
+    if (!CheckSetTelephonyStatePermission()) {
         return TELEPHONY_ERR_PERMISSION_ERR;
     }
     if (callControlManagerPtr_ != nullptr) {
@@ -754,12 +822,15 @@ int32_t CallManagerService::SetCallRestriction(int32_t slotId, CallRestrictionIn
 int32_t CallManagerService::SetCallRestrictionPassword(
     int32_t slotId, CallRestrictionType fac, const char *oldPassword, const char *newPassword)
 {
+    if (oldPassword == nullptr || newPassword == nullptr) {
+        TELEPHONY_LOGE("oldPassword or newPassword is nullptr!");
+        return TELEPHONY_ERR_LOCAL_PTR_NULL;
+    }
     if (!TelephonyPermission::CheckCallerIsSystemApp()) {
         TELEPHONY_LOGE("Non-system applications use system APIs!");
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
-    if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_SET_TELEPHONY_STATE)) {
-        TELEPHONY_LOGE("Permission denied!");
+    if (!CheckSetTelephonyStatePermission()) {
         return TELEPHONY_ERR_PERMISSION_ERR;
     }
     if (callControlManagerPtr_ != nullptr) {
@@ -772,8 +843,7 @@ int32_t CallManagerService::SetCallRestrictionPassword(
 
 int32_t CallManagerService::GetCallTransferInfo(int32_t slotId, CallTransferType type)
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
     if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_GET_TELEPHONY_STATE)) {
@@ -781,7 +851,7 @@ int32_t CallManagerService::GetCallTransferInfo(int32_t slotId, CallTransferType
         return TELEPHONY_ERR_PERMISSION_ERR;
     }
     if (callControlManagerPtr_ != nullptr) {
-        return callControlManagerPtr_->GetCallTransferInfo(slotId, type);
+        return callControlManagerPtr_->GetCallTransferInfo(slotId, type, true);
     } else {
         TELEPHONY_LOGE("callControlManagerPtr_ is nullptr!");
         return TELEPHONY_ERR_LOCAL_PTR_NULL;
@@ -790,12 +860,10 @@ int32_t CallManagerService::GetCallTransferInfo(int32_t slotId, CallTransferType
 
 int32_t CallManagerService::SetCallTransferInfo(int32_t slotId, CallTransferInfo &info)
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
-    if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_SET_TELEPHONY_STATE)) {
-        TELEPHONY_LOGE("Permission denied!");
+    if (!CheckSetTelephonyStatePermission()) {
         return TELEPHONY_ERR_PERMISSION_ERR;
     }
     if (callControlManagerPtr_ != nullptr) {
@@ -808,8 +876,7 @@ int32_t CallManagerService::SetCallTransferInfo(int32_t slotId, CallTransferInfo
 
 int32_t CallManagerService::CanSetCallTransferTime(int32_t slotId, bool &result)
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
     if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_GET_TELEPHONY_STATE)) {
@@ -826,8 +893,7 @@ int32_t CallManagerService::CanSetCallTransferTime(int32_t slotId, bool &result)
 
 int32_t CallManagerService::SetCallPreferenceMode(int32_t slotId, int32_t mode)
 {
-    if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_SET_TELEPHONY_STATE)) {
-        TELEPHONY_LOGE("Permission denied!");
+    if (!CheckSetTelephonyStatePermission()) {
         return TELEPHONY_ERR_PERMISSION_ERR;
     }
     if (callControlManagerPtr_ != nullptr) {
@@ -840,12 +906,10 @@ int32_t CallManagerService::SetCallPreferenceMode(int32_t slotId, int32_t mode)
 
 int32_t CallManagerService::CombineConference(int32_t mainCallId)
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
-    if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_SET_TELEPHONY_STATE)) {
-        TELEPHONY_LOGE("Permission denied!");
+    if (!CheckSetTelephonyStatePermission()) {
         return TELEPHONY_ERR_PERMISSION_ERR;
     }
     if (callControlManagerPtr_ != nullptr) {
@@ -858,12 +922,10 @@ int32_t CallManagerService::CombineConference(int32_t mainCallId)
 
 int32_t CallManagerService::SeparateConference(int32_t callId)
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
-    if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_SET_TELEPHONY_STATE)) {
-        TELEPHONY_LOGE("Permission denied!");
+    if (!CheckSetTelephonyStatePermission()) {
         return TELEPHONY_ERR_PERMISSION_ERR;
     }
     if (callControlManagerPtr_ != nullptr) {
@@ -876,8 +938,7 @@ int32_t CallManagerService::SeparateConference(int32_t callId)
 
 int32_t CallManagerService::KickOutFromConference(int32_t callId)
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
     if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_PLACE_CALL)) {
@@ -894,12 +955,10 @@ int32_t CallManagerService::KickOutFromConference(int32_t callId)
 
 int32_t CallManagerService::SetMuted(bool isMute)
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
-    if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_SET_TELEPHONY_STATE)) {
-        TELEPHONY_LOGE("Permission denied!");
+    if (!CheckSetTelephonyStatePermission()) {
         return TELEPHONY_ERR_PERMISSION_ERR;
     }
     if (callControlManagerPtr_ != nullptr) {
@@ -919,12 +978,10 @@ int32_t CallManagerService::SetMuted(bool isMute)
 
 int32_t CallManagerService::MuteRinger()
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
-    if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_SET_TELEPHONY_STATE)) {
-        TELEPHONY_LOGE("Permission denied!");
+    if (!CheckSetTelephonyStatePermission()) {
         return TELEPHONY_ERR_PERMISSION_ERR;
     }
     if (callControlManagerPtr_ != nullptr) {
@@ -947,12 +1004,10 @@ int32_t CallManagerService::MuteRinger()
 
 int32_t CallManagerService::SetAudioDevice(const AudioDevice &audioDevice)
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
-    if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_SET_TELEPHONY_STATE)) {
-        TELEPHONY_LOGE("Permission denied!");
+    if (!CheckSetTelephonyStatePermission()) {
         return TELEPHONY_ERR_PERMISSION_ERR;
     }
     if (callControlManagerPtr_ != nullptr) {
@@ -969,12 +1024,10 @@ int32_t CallManagerService::SetAudioDevice(const AudioDevice &audioDevice)
 
 int32_t CallManagerService::ControlCamera(int32_t callId, std::u16string &cameraId)
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
-    if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_SET_TELEPHONY_STATE)) {
-        TELEPHONY_LOGE("Permission denied!");
+    if (!CheckSetTelephonyStatePermission()) {
         return TELEPHONY_ERR_PERMISSION_ERR;
     }
     auto videoControlManager = DelayedSingleton<VideoControlManager>::GetInstance();
@@ -989,12 +1042,10 @@ int32_t CallManagerService::ControlCamera(int32_t callId, std::u16string &camera
 
 int32_t CallManagerService::SetPreviewWindow(int32_t callId, std::string &surfaceId, sptr<Surface> surface)
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
-    if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_SET_TELEPHONY_STATE)) {
-        TELEPHONY_LOGE("Permission denied!");
+    if (!CheckSetTelephonyStatePermission()) {
         return TELEPHONY_ERR_PERMISSION_ERR;
     }
     auto videoControlManager = DelayedSingleton<VideoControlManager>::GetInstance();
@@ -1018,6 +1069,7 @@ int32_t CallManagerService::SetPreviewWindow(int32_t callId, std::string &surfac
             }
             ret = PrivacyKit::StartUsingPermission(callerToken, "ohos.permission.CAMERA");
             if (ret != 0) {
+                PrivacyKit::StopUsingPermission(callerToken, "ohos.permission.CAMERA");
                 TELEPHONY_LOGE("StartUsingPermission faild!");
             }
         }
@@ -1027,12 +1079,15 @@ int32_t CallManagerService::SetPreviewWindow(int32_t callId, std::string &surfac
 
 int32_t CallManagerService::SetDisplayWindow(int32_t callId, std::string &surfaceId, sptr<Surface> surface)
 {
+    if (surface == nullptr) {
+        TELEPHONY_LOGE("surface is null!");
+        return TELEPHONY_ERR_FAIL;
+    }
     if (!TelephonyPermission::CheckCallerIsSystemApp()) {
         TELEPHONY_LOGE("Non-system applications use system APIs!");
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
-    if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_SET_TELEPHONY_STATE)) {
-        TELEPHONY_LOGE("Permission denied!");
+    if (!CheckSetTelephonyStatePermission()) {
         return TELEPHONY_ERR_PERMISSION_ERR;
     }
     auto videoControlManager = DelayedSingleton<VideoControlManager>::GetInstance();
@@ -1046,12 +1101,10 @@ int32_t CallManagerService::SetDisplayWindow(int32_t callId, std::string &surfac
 
 int32_t CallManagerService::SetCameraZoom(float zoomRatio)
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
-    if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_SET_TELEPHONY_STATE)) {
-        TELEPHONY_LOGE("Permission denied!");
+    if (!CheckSetTelephonyStatePermission()) {
         return TELEPHONY_ERR_PERMISSION_ERR;
     }
     if (callControlManagerPtr_ != nullptr) {
@@ -1064,12 +1117,10 @@ int32_t CallManagerService::SetCameraZoom(float zoomRatio)
 
 int32_t CallManagerService::SetPausePicture(int32_t callId, std::u16string &path)
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
-    if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_SET_TELEPHONY_STATE)) {
-        TELEPHONY_LOGE("Permission denied!");
+    if (!CheckSetTelephonyStatePermission()) {
         return TELEPHONY_ERR_PERMISSION_ERR;
     }
     auto videoControlManager = DelayedSingleton<VideoControlManager>::GetInstance();
@@ -1083,12 +1134,10 @@ int32_t CallManagerService::SetPausePicture(int32_t callId, std::u16string &path
 
 int32_t CallManagerService::SetDeviceDirection(int32_t callId, int32_t rotation)
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
-    if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_SET_TELEPHONY_STATE)) {
-        TELEPHONY_LOGE("Permission denied!");
+    if (!CheckSetTelephonyStatePermission()) {
         return TELEPHONY_ERR_PERMISSION_ERR;
     }
     auto videoControlManager = DelayedSingleton<VideoControlManager>::GetInstance();
@@ -1134,8 +1183,7 @@ int32_t CallManagerService::FormatPhoneNumberToE164(
 
 int32_t CallManagerService::GetMainCallId(int32_t callId, int32_t &mainCallId)
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
     if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_GET_TELEPHONY_STATE)) {
@@ -1152,8 +1200,7 @@ int32_t CallManagerService::GetMainCallId(int32_t callId, int32_t &mainCallId)
 
 int32_t CallManagerService::GetSubCallIdList(int32_t callId, std::vector<std::u16string> &callIdList)
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
     if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_GET_TELEPHONY_STATE)) {
@@ -1169,8 +1216,7 @@ int32_t CallManagerService::GetSubCallIdList(int32_t callId, std::vector<std::u1
 
 int32_t CallManagerService::GetCallIdListForConference(int32_t callId, std::vector<std::u16string> &callIdList)
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
     if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_GET_TELEPHONY_STATE)) {
@@ -1186,6 +1232,10 @@ int32_t CallManagerService::GetCallIdListForConference(int32_t callId, std::vect
 
 int32_t CallManagerService::GetImsConfig(int32_t slotId, ImsConfigItem item)
 {
+    if (item != ITEM_VIDEO_QUALITY && item != ITEM_IMS_SWITCH_STATUS) {
+        TELEPHONY_LOGE("Invalid item is %{public}d", item);
+        return TELEPHONY_ERR_FAIL;
+    }
     if (!TelephonyPermission::CheckCallerIsSystemApp()) {
         TELEPHONY_LOGE("Non-system applications use system APIs!");
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
@@ -1204,12 +1254,15 @@ int32_t CallManagerService::GetImsConfig(int32_t slotId, ImsConfigItem item)
 
 int32_t CallManagerService::SetImsConfig(int32_t slotId, ImsConfigItem item, std::u16string &value)
 {
+    if (item != ITEM_VIDEO_QUALITY && item != ITEM_IMS_SWITCH_STATUS) {
+        TELEPHONY_LOGE("Invalid item is %{public}d", item);
+        return TELEPHONY_ERR_FAIL;
+    }
     if (!TelephonyPermission::CheckCallerIsSystemApp()) {
         TELEPHONY_LOGE("Non-system applications use system APIs!");
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
-    if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_SET_TELEPHONY_STATE)) {
-        TELEPHONY_LOGE("Permission denied!");
+    if (!CheckSetTelephonyStatePermission()) {
         return TELEPHONY_ERR_PERMISSION_ERR;
     }
     if (callControlManagerPtr_ != nullptr) {
@@ -1222,8 +1275,7 @@ int32_t CallManagerService::SetImsConfig(int32_t slotId, ImsConfigItem item, std
 
 int32_t CallManagerService::GetImsFeatureValue(int32_t slotId, FeatureType type)
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
     if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_GET_TELEPHONY_STATE)) {
@@ -1240,12 +1292,15 @@ int32_t CallManagerService::GetImsFeatureValue(int32_t slotId, FeatureType type)
 
 int32_t CallManagerService::SetImsFeatureValue(int32_t slotId, FeatureType type, int32_t value)
 {
+    if (type < TYPE_VOICE_OVER_LTE || type > TYPE_SS_OVER_UT) {
+        TELEPHONY_LOGE("Invalid type is %{public}d", type);
+        return TELEPHONY_ERR_FAIL;
+    }
     if (!TelephonyPermission::CheckCallerIsSystemApp()) {
         TELEPHONY_LOGE("Non-system applications use system APIs!");
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
-    if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_SET_TELEPHONY_STATE)) {
-        TELEPHONY_LOGE("Permission denied!");
+    if (!CheckSetTelephonyStatePermission()) {
         return TELEPHONY_ERR_PERMISSION_ERR;
     }
     if (callControlManagerPtr_ != nullptr) {
@@ -1258,12 +1313,15 @@ int32_t CallManagerService::SetImsFeatureValue(int32_t slotId, FeatureType type,
 
 int32_t CallManagerService::UpdateImsCallMode(int32_t callId, ImsCallMode mode)
 {
+    if (mode < CALL_MODE_AUDIO_ONLY || mode > CALL_MODE_VIDEO_PAUSED) {
+        TELEPHONY_LOGE("Invalid mode is %{public}d", mode);
+        return TELEPHONY_ERR_FAIL;
+    }
     if (!TelephonyPermission::CheckCallerIsSystemApp()) {
         TELEPHONY_LOGE("Non-system applications use system APIs!");
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
-    if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_SET_TELEPHONY_STATE)) {
-        TELEPHONY_LOGE("Permission denied!");
+    if (!CheckSetTelephonyStatePermission()) {
         return TELEPHONY_ERR_PERMISSION_ERR;
     }
     auto videoControlManager = DelayedSingleton<VideoControlManager>::GetInstance();
@@ -1277,12 +1335,10 @@ int32_t CallManagerService::UpdateImsCallMode(int32_t callId, ImsCallMode mode)
 
 int32_t CallManagerService::EnableImsSwitch(int32_t slotId)
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
-    if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_SET_TELEPHONY_STATE)) {
-        TELEPHONY_LOGE("Permission denied!");
+    if (!CheckSetTelephonyStatePermission()) {
         return TELEPHONY_ERR_PERMISSION_ERR;
     }
     if (callControlManagerPtr_ != nullptr) {
@@ -1295,12 +1351,10 @@ int32_t CallManagerService::EnableImsSwitch(int32_t slotId)
 
 int32_t CallManagerService::DisableImsSwitch(int32_t slotId)
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
-    if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_SET_TELEPHONY_STATE)) {
-        TELEPHONY_LOGE("Permission denied!");
+    if (!CheckSetTelephonyStatePermission()) {
         return TELEPHONY_ERR_PERMISSION_ERR;
     }
     if (callControlManagerPtr_ != nullptr) {
@@ -1313,8 +1367,7 @@ int32_t CallManagerService::DisableImsSwitch(int32_t slotId)
 
 int32_t CallManagerService::IsImsSwitchEnabled(int32_t slotId, bool &enabled)
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
     if (callControlManagerPtr_ != nullptr) {
@@ -1327,12 +1380,10 @@ int32_t CallManagerService::IsImsSwitchEnabled(int32_t slotId, bool &enabled)
 
 int32_t CallManagerService::SetVoNRState(int32_t slotId, int32_t state)
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
-    if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_SET_TELEPHONY_STATE)) {
-        TELEPHONY_LOGE("Permission denied!");
+    if (!CheckSetTelephonyStatePermission()) {
         return TELEPHONY_ERR_PERMISSION_ERR;
     }
     if (callControlManagerPtr_ != nullptr) {
@@ -1345,8 +1396,7 @@ int32_t CallManagerService::SetVoNRState(int32_t slotId, int32_t state)
 
 int32_t CallManagerService::GetVoNRState(int32_t slotId, int32_t &state)
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
     if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_GET_TELEPHONY_STATE)) {
@@ -1363,8 +1413,7 @@ int32_t CallManagerService::GetVoNRState(int32_t slotId, int32_t &state)
 
 int32_t CallManagerService::JoinConference(int32_t callId, std::vector<std::u16string> &numberList)
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
     if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_PLACE_CALL)) {
@@ -1380,8 +1429,7 @@ int32_t CallManagerService::JoinConference(int32_t callId, std::vector<std::u16s
 
 int32_t CallManagerService::ReportOttCallDetailsInfo(std::vector<OttCallDetailsInfo> &ottVec)
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
     if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_GET_TELEPHONY_STATE)) {
@@ -1419,8 +1467,7 @@ int32_t CallManagerService::ReportOttCallDetailsInfo(std::vector<OttCallDetailsI
 
 int32_t CallManagerService::ReportOttCallEventInfo(OttCallEventInfo &eventInfo)
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
     if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_GET_TELEPHONY_STATE)) {
@@ -1442,8 +1489,7 @@ int32_t CallManagerService::CloseUnFinishedUssd(int32_t slotId)
         TELEPHONY_LOGE("Non system applications use system APIs!");
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
-    if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_SET_TELEPHONY_STATE)) {
-        TELEPHONY_LOGE("Permission denied!");
+    if (!CheckSetTelephonyStatePermission()) {
         return TELEPHONY_ERR_PERMISSION_ERR;
     }
     if (callControlManagerPtr_ != nullptr) {
@@ -1485,8 +1531,7 @@ int32_t CallManagerService::InputDialerSpecialCode(const std::string &specialCod
 
 int32_t CallManagerService::RemoveMissedIncomingCallNotification()
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
     if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_SET_TELEPHONY_STATE) ||
@@ -1504,8 +1549,7 @@ int32_t CallManagerService::RemoveMissedIncomingCallNotification()
 
 int32_t CallManagerService::SetVoIPCallState(int32_t state)
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
     if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_SET_TELEPHONY_STATE) &&
@@ -1523,8 +1567,7 @@ int32_t CallManagerService::SetVoIPCallState(int32_t state)
 
 int32_t CallManagerService::GetVoIPCallState(int32_t &state)
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
     if (callControlManagerPtr_ != nullptr) {
@@ -1535,10 +1578,27 @@ int32_t CallManagerService::GetVoIPCallState(int32_t &state)
     }
 }
 
-int32_t CallManagerService::SetVoIPCallInfo(int32_t callId, int32_t state, std::string phoneNumber)
+int32_t CallManagerService::GetVoipCallState()
 {
     if (!TelephonyPermission::CheckCallerIsSystemApp()) {
         TELEPHONY_LOGE("Non-system applications use system APIs!");
+        return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
+    }
+    if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_GET_TELEPHONY_STATE)) {
+        TELEPHONY_LOGE("Permission denied!");
+        return TELEPHONY_ERR_PERMISSION_ERR;
+    }
+    if (callControlManagerPtr_ != nullptr) {
+        return callControlManagerPtr_->GetVoipCallState();
+    } else {
+        TELEPHONY_LOGE("callControlManagerPtr_ is nullptr!");
+        return TELEPHONY_ERR_LOCAL_PTR_NULL;
+    }
+}
+
+int32_t CallManagerService::SetVoIPCallInfo(int32_t callId, int32_t state, std::string phoneNumber)
+{
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
     if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_SET_TELEPHONY_STATE) &&
@@ -1555,8 +1615,7 @@ int32_t CallManagerService::SetVoIPCallInfo(int32_t callId, int32_t state, std::
 
 int32_t CallManagerService::GetVoIPCallInfo(int32_t &callId, int32_t &state, std::string &phoneNumber)
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
     if (callControlManagerPtr_ != nullptr) {
@@ -1615,10 +1674,23 @@ std::string CallManagerService::GetBundleInfo()
     return bundleInfo;
 }
 
+int32_t CallManagerService::SetRegMmiCodeCallbackState(bool isReg)
+{
+    if (!CheckSetTelephonyStatePermission()) {
+        return TELEPHONY_ERR_PERMISSION_ERR;
+    }
+    if (callControlManagerPtr_ != nullptr) {
+        callControlManagerPtr_->SetRegMmiCodeCallbackState(isReg);
+        return TELEPHONY_SUCCESS;
+    } else {
+        TELEPHONY_LOGE("callControlManagerPtr_ is nullptr!");
+        return TELEPHONY_ERR_LOCAL_PTR_NULL;
+    }
+}
+
 int32_t CallManagerService::ReportAudioDeviceInfo()
 {
-    if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_SET_TELEPHONY_STATE)) {
-        TELEPHONY_LOGE("Permission denied!");
+    if (!CheckSetTelephonyStatePermission()) {
         return TELEPHONY_ERR_PERMISSION_ERR;
     }
     AudioDevice device = {
@@ -1630,8 +1702,7 @@ int32_t CallManagerService::ReportAudioDeviceInfo()
 
 int32_t CallManagerService::CancelCallUpgrade(int32_t callId)
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
     if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_PLACE_CALL)) {
@@ -1649,8 +1720,7 @@ int32_t CallManagerService::CancelCallUpgrade(int32_t callId)
 
 int32_t CallManagerService::RequestCameraCapabilities(int32_t callId)
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
     if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_GET_TELEPHONY_STATE)) {
@@ -1689,8 +1759,7 @@ int32_t CallManagerService::dealCeliaCallEvent(int32_t callId)
 int32_t CallManagerService::SendCallUiEvent(int32_t callId, std::string &eventName)
 {
     TELEPHONY_LOGI("SendCallUiEvent eventName=%{public}s", eventName.c_str());
-    if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_SET_TELEPHONY_STATE)) {
-        TELEPHONY_LOGE("Permission denied!");
+    if (!CheckSetTelephonyStatePermission()) {
         return TELEPHONY_ERR_PERMISSION_ERR;
     }
     if (eventName == "EVENT_IS_CELIA_CALL") {
@@ -1732,12 +1801,10 @@ int32_t CallManagerService::SendCallUiEvent(int32_t callId, std::string &eventNa
 
 int32_t CallManagerService::PreloadCallUi(bool enable)
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
-    if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_SET_TELEPHONY_STATE)) {
-        TELEPHONY_LOGE("Permission denied!");
+    if (!CheckSetTelephonyStatePermission()) {
         return TELEPHONY_ERR_PERMISSION_ERR;
     }
     if (callControlManagerPtr_ != nullptr) {
@@ -1797,7 +1864,8 @@ int32_t CallManagerService::HandleCeliaAutoAnswerCall(int32_t callId, bool enabl
     return TELEPHONY_SUCCESS;
 }
 
-sptr<ICallStatusCallback> CallManagerService::RegisterBluetoothCallManagerCallbackPtr(std::string &macAddress)
+sptr<ICallStatusCallback> CallManagerService::RegisterBluetoothCallManagerCallbackPtr(int32_t phoneIndex,
+    std::string &macAddress)
 {
     if (!TelephonyPermission::CheckPermission(Permission::GET_TELEPHONY_STATE)) {
         TELEPHONY_LOGE("CallManagerService RegisterBluetoothCallManagerCallbackPtr, Permission denied!");
@@ -1823,18 +1891,16 @@ sptr<ICallStatusCallback> CallManagerService::RegisterBluetoothCallManagerCallba
     } else {
         TELEPHONY_LOGE("profile is nullptr");
     }
-    DelayedSingleton<BluetoothCallConnection>::GetInstance()->SetMacAddress(macAddress);
+    DelayedSingleton<BluetoothCallConnection>::GetInstance()->SetMacAddress(phoneIndex, macAddress);
     return bluetoothCallCallbackPtr_;
 }
 
 int32_t CallManagerService::SendUssdResponse(int32_t slotId, const std::string &content)
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
-    if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_SET_TELEPHONY_STATE)) {
-        TELEPHONY_LOGE("Permission denied!");
+    if (!CheckSetTelephonyStatePermission()) {
         return TELEPHONY_ERR_PERMISSION_ERR;
     }
     DelayedSingleton<CellularCallConnection>::GetInstance()->SendUssdResponse(slotId, content);
@@ -1847,8 +1913,7 @@ int32_t CallManagerService::SetCallPolicyInfo(bool isDialingTrustlist, const std
     TELEPHONY_LOGI("SetCallPolicyInfo isDialingTrustlist:%{public}d, dialingList size:%{public}zu, "
         "isIncomingTrustlist:%{public}d, incomingList size:%{public}zu", isDialingTrustlist, dialingList.size(),
         isIncomingTrustlist, incomingList.size());
-    if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_SET_TELEPHONY_STATE)) {
-        TELEPHONY_LOGE("Permission denied!");
+    if (!CheckSetTelephonyStatePermission()) {
         return TELEPHONY_ERR_PERMISSION_ERR;
     }
     if (callControlManagerPtr_ == nullptr) {
@@ -1866,14 +1931,13 @@ int32_t CallManagerService::SetCallPolicyInfo(bool isDialingTrustlist, const std
 
 bool CallManagerService::EndCall()
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
-        return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
+    if (!CheckCallerIsSystemApp()) {
+        return false;
     }
     if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_ANSWER_CALL) &&
         !TelephonyPermission::CheckPermission(OHOS_PERMISSION_SET_TELEPHONY_STATE)) {
         TELEPHONY_LOGE("Permission denied!");
-        return TELEPHONY_ERR_PERMISSION_ERR;
+        return false;
     }
     if (callControlManagerPtr_ != nullptr) {
         return callControlManagerPtr_->EndCall();
@@ -1909,12 +1973,10 @@ int32_t CallManagerService::NotifyVoIPAudioStreamStart(int32_t uid)
 #ifdef SUPPORT_RTT_CALL
 int32_t CallManagerService::SetRttCapability(int32_t slotId, bool isEnable)
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
-    if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_SET_TELEPHONY_STATE)) {
-        TELEPHONY_LOGE("Permission denied!");
+    if (!CheckSetTelephonyStatePermission()) {
         return TELEPHONY_ERR_PERMISSION_ERR;
     }
     if (callControlManagerPtr_ == nullptr) {
@@ -1926,8 +1988,7 @@ int32_t CallManagerService::SetRttCapability(int32_t slotId, bool isEnable)
 
 int32_t CallManagerService::SendRttMessage(int32_t callId, const std::string &rttMessage)
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
     if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_PLACE_CALL)) {
@@ -1943,12 +2004,10 @@ int32_t CallManagerService::SendRttMessage(int32_t callId, const std::string &rt
 
 int32_t CallManagerService::UpdateImsRttCallMode(int32_t callId, ImsRTTCallMode mode)
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
-    if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_SET_TELEPHONY_STATE)) {
-        TELEPHONY_LOGE("Permission denied!");
+    if (!CheckSetTelephonyStatePermission()) {
         return TELEPHONY_ERR_PERMISSION_ERR;
     }
     if (callControlManagerPtr_ != nullptr) {
@@ -1962,12 +2021,10 @@ int32_t CallManagerService::UpdateImsRttCallMode(int32_t callId, ImsRTTCallMode 
 
 int32_t CallManagerService::SetCallAudioMode(int32_t mode, int32_t scenarios)
 {
-    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
-        TELEPHONY_LOGE("Non-system applications use system APIs!");
+    if (!CheckCallerIsSystemApp()) {
         return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
     }
-    if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_SET_TELEPHONY_STATE)) {
-        TELEPHONY_LOGE("Permission denied!");
+    if (!CheckSetTelephonyStatePermission()) {
         return TELEPHONY_ERR_PERMISSION_ERR;
     }
     if (callControlManagerPtr_ != nullptr) {
@@ -2011,6 +2068,24 @@ int32_t CallManagerService::RejectCall()
     }
 }
 
+int32_t CallManagerService::RejectCall(RejectType rejectType)
+{
+    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
+        TELEPHONY_LOGE("Non-system applications use system APIs!");
+        return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
+    }
+    if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_ANSWER_CALL) &&
+        !TelephonyPermission::CheckPermission(OHOS_PERMISSION_MANAGE_CALL_FOR_DEVICES)) {
+        TELEPHONY_LOGE("Permission denied!");
+        return TELEPHONY_ERR_PERMISSION_ERR;
+    }
+    if (callControlManagerPtr_ != nullptr) {
+        return callControlManagerPtr_->RejectCall(INVALID_CALLID, false, u"", rejectType);
+    } else {
+        return TELEPHONY_ERR_LOCAL_PTR_NULL;
+    }
+}
+
 int32_t CallManagerService::HangUpCall()
 {
     if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_ANSWER_CALL) &&
@@ -2048,12 +2123,78 @@ int32_t CallManagerService::GetCallTransferInfo(const std::string number, CallTr
     }
     lastGetCallTransferInfoTimes_[key] = now;
     if (callControlManagerPtr_ != nullptr) {
-        return callControlManagerPtr_->GetCallTransferInfo(slotId, type);
+        return callControlManagerPtr_->GetCallTransferInfo(slotId, type, false);
     } else {
         TELEPHONY_LOGE("callControlManagerPtr_ is nullptr!");
         return TELEPHONY_ERR_LOCAL_PTR_NULL;
     }
 }
+
+#ifdef CALL_MANAGER_CALL_TRANSFER
+int32_t CallManagerService::RegisterTransferController(const sptr<ITransferControlCallback> callback)
+{
+    TELEPHONY_LOGI("CallManagerService::RegisterTransferController");
+    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
+        TELEPHONY_LOGE("CallManagerService::RegisterTransferController Non-system applications use system APIs!");
+        return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
+    }
+
+    if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_SET_TELEPHONY_STATE)) {
+        TELEPHONY_LOGE("CallManagerService::RegisterTransferController Permission denied!");
+        return TELEPHONY_ERR_PERMISSION_ERR;
+    }
+    
+    if (callback == nullptr) {
+        TELEPHONY_LOGE("input argumet is null.");
+        return TELEPHONY_ERR_ARGUMENT_NULL;
+    }
+
+    return DelayedSingleton<BluetoothCallConnection>::GetInstance()->RegisterTransferController(callback);
+}
+
+int32_t CallManagerService::UnRegisterTransferController()
+{
+    TELEPHONY_LOGI("CallManagerService::UnRegisterTransferController");
+    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
+        TELEPHONY_LOGE("CallManagerService::UnRegisterTransferController Non-system applications use system APIs!");
+        return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
+    }
+
+    if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_SET_TELEPHONY_STATE)) {
+        TELEPHONY_LOGE("CallManagerService::UnRegisterTransferController Permission denied!");
+        return TELEPHONY_ERR_PERMISSION_ERR;
+    }
+
+    return DelayedSingleton<BluetoothCallConnection>::GetInstance()->UnRegisterTransferController();
+}
+
+int32_t CallManagerService::NotifyTransferCallContact(const std::string &contactName)
+{
+    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
+        TELEPHONY_LOGE("CallManagerService::NotifyTransferCallContact Non-system applications use system APIs!");
+        return TELEPHONY_ERR_ILLEGAL_USE_OF_SYSTEM_API;
+    }
+
+    if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_SET_TELEPHONY_STATE)) {
+        TELEPHONY_LOGE("CallManagerService::NotifyTransferCallContact Permission denied!");
+        return TELEPHONY_ERR_PERMISSION_ERR;
+    }
+
+    sptr<CallBase> call = CallObjectManager::GetIncomingBtTransferCall();
+    if (call != nullptr && callStatusManagerPtr_ != nullptr) {
+        TELEPHONY_LOGI("have incoming BT transfer call");
+        return callStatusManagerPtr_->NotifyTransferCallContact(contactName, call);
+    }
+    TELEPHONY_LOGI("No incoming BT transfer call, cache ANCS contact name");
+    auto btConn = DelayedSingleton<BluetoothCallConnection>::GetInstance();
+    if (btConn == nullptr) {
+        TELEPHONY_LOGI("BluetoothCallConnection is nullptr");
+        return TELEPHONY_ERR_ARGUMENT_NULL;
+    }
+    btConn->CacheAncsContactName(contactName);
+    return TELEPHONY_SUCCESS;
+}
+#endif
 
 int32_t CallManagerService::MakeCallWithToken(std::string number, AppExecFwk::PacMap &options, std::string &token)
 {
@@ -2134,6 +2275,24 @@ bool CallManagerService::CheckCallRecordingPermission(const std::string& cellula
     }
 
     TELEPHONY_LOGI("Call recording permission check passed");
+    return true;
+}
+
+bool CallManagerService::CheckSetTelephonyStatePermission()
+{
+    if (!TelephonyPermission::CheckPermission(OHOS_PERMISSION_SET_TELEPHONY_STATE)) {
+        TELEPHONY_LOGE("Permission denied!");
+        return false;
+    }
+    return true;
+}
+
+bool CallManagerService::CheckCallerIsSystemApp()
+{
+    if (!TelephonyPermission::CheckCallerIsSystemApp()) {
+        TELEPHONY_LOGE("Non-system applications use system APIs!");
+        return false;
+    }
     return true;
 }
 } // namespace Telephony

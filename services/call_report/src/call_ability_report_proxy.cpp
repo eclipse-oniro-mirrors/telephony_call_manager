@@ -15,6 +15,7 @@
 
 #include "call_ability_report_proxy.h"
 
+#include <cstring>
 #include <string_ex.h>
 
 #include "app_mgr_interface.h"
@@ -22,14 +23,21 @@
 #include "bluetooth_call_manager.h"
 #include "call_ability_callback_death_recipient.h"
 #include "call_manager_errors.h"
+#include "call_dialog.h"
 #include "iservice_registry.h"
 #include "system_ability.h"
 #include "system_ability_definition.h"
 #include "telephony_log_wrapper.h"
+#include "want.h"
+#include "common_event.h"
+#include "common_event_manager.h"
+#include "telephony_permission.h"
 #include "call_object_manager.h"
 #ifdef SUPPORT_DSOFTBUS
 #include "interoperable_communication_manager.h"
 #endif
+
+#include "call_manager_hisysevent.h"
 
 namespace OHOS {
 namespace Telephony {
@@ -133,6 +141,7 @@ void CallAbilityReportProxy::CallStateUpdated(
         TELEPHONY_LOGI("report answered state");
         info.callState = TelCallState::CALL_STATUS_ANSWERED;
     }
+    TryReportCallStateChange(info);
     ReportCallStateInfo(info);
 }
 
@@ -174,6 +183,15 @@ int32_t CallAbilityReportProxy::ReportCallStateInfo(const CallAttributeInfo &inf
     std::string bundleInfo = "";
     CallAttributeInfo newInfo = info;
     UpdateBtCallSlotId(newInfo);
+
+#ifdef CALL_MANAGER_CALL_TRANSFER
+    auto callPtr = CallObjectManager::GetOneCallObject(info.callId);
+    if (callPtr != nullptr && callPtr->IsTransferCallAndForbidden()) {
+        TELEPHONY_LOGI("CallAbilityReportProxy::ReportCallStateInfo IsTransferCallAndForbidden");
+        return TELEPHONY_SUCCESS;
+    }
+#endif
+
     std::lock_guard<ffrt::mutex> lock(mutex_);
     std::list<sptr<ICallAbilityCallback>>::iterator it = callbackPtrList_.begin();
     for (; it != callbackPtrList_.end(); ++it) {
@@ -193,6 +211,30 @@ int32_t CallAbilityReportProxy::ReportCallStateInfo(const CallAttributeInfo &inf
                    "videoState[%{public}d] rttState[%{public}d]",
         info.callId, info.callState, info.conferenceState, info.videoState, info.rttState);
     return ret;
+}
+
+void CallAbilityReportProxy::TryReportCallStateChange(const CallAttributeInfo &info)
+{
+    sptr<CallBase> callPtr = CallObjectManager::GetOneCallObject(info.callId);
+    if (callPtr == nullptr) {
+        return;
+    }
+
+#ifdef CALL_MANAGER_CALL_TRANSFER
+    if (callPtr->IsTransferCallAndForbidden()) {
+        TELEPHONY_LOGI("TryReportCallStateChange IsTransferCallAndForbidden");
+        return;
+    }
+#endif
+
+    if (callPtr->GetCallType() == CallType::TYPE_VOIP && !callPtr->IsRemoteControlEnable()) {
+        return;
+    }
+    int32_t numActive = CallObjectManager::GetCallCountForRemoteControl(TelCallState::CALL_STATUS_ACTIVE);
+    int32_t numHeld = CallObjectManager::GetCallCountForRemoteControl(TelCallState::CALL_STATUS_HOLDING);
+    std::string accountNumber(info.accountNumber, strnlen(info.accountNumber, sizeof(info.accountNumber)));
+    ReportCallStateChange(static_cast<int32_t>(info.callId), numActive, numHeld,
+        static_cast<int32_t>(info.callState), accountNumber);
 }
 
 int32_t CallAbilityReportProxy::ReportMeeTimeStateInfo(const CallAttributeInfo &info)
@@ -279,6 +321,27 @@ int32_t CallAbilityReportProxy::ReportAsyncResults(
     }
     TELEPHONY_LOGI("ReportAsyncResults success, reportId:%{public}d", reportId);
     return ret;
+}
+
+void CallAbilityReportProxy::CacheMmiCodeInfo(const MmiCodeInfo &info)
+{
+    std::unique_lock<ffrt::mutex> lock(mutex_);
+    cacheInfo_ = std::make_shared<MmiCodeInfo>(info);
+}
+ 
+void CallAbilityReportProxy::SetRegMmiCodeCallbackState(bool isReg)
+{
+    std::unique_lock<ffrt::mutex> lock(mutex_);
+    if (isReg) {
+        if (cacheInfo_ != nullptr) {
+            auto info = std::move(*cacheInfo_);
+            cacheInfo_ = nullptr;
+            lock.unlock();
+            ReportMmiCodeResult(info);
+        }
+    } else {
+        cacheInfo_ = nullptr;
+    }
 }
 
 int32_t CallAbilityReportProxy::ReportMmiCodeResult(const MmiCodeInfo &info)
@@ -470,6 +533,25 @@ int32_t CallAbilityReportProxy::ReportPhoneStateChange(int32_t numActive, int32_
         }
     }
     TELEPHONY_LOGI("ReportPhoneStateChange success");
+    return ret;
+}
+
+int32_t CallAbilityReportProxy::ReportCallStateChange(int32_t callId, int32_t numActive, int32_t numHeld,
+    int32_t callState, const std::string &number)
+{
+    int32_t ret = TELEPHONY_ERR_FAIL;
+    std::lock_guard<ffrt::mutex> lock(mutex_);
+    std::list<sptr<ICallAbilityCallback>>::iterator it = callbackPtrList_.begin();
+    for (; it != callbackPtrList_.end(); ++it) {
+        if ((*it) != nullptr) {
+            ret = (*it)->OnCallStateChange(callId, numActive, numHeld, callState, number);
+            if (ret != TELEPHONY_SUCCESS) {
+                TELEPHONY_LOGW("ReportCallStateChange failed, errcode:%{public}d, bundleInfo:%{public}s", ret,
+                    ((*it)->GetBundleInfo()).c_str());
+                continue;
+            }
+        }
+    }
     return ret;
 }
 

@@ -17,20 +17,12 @@
 
 #include <securec.h>
 
-#include "accesstoken_kit.h"
-#include "bundle_mgr_proxy.h"
-#include "bundle_mgr_interface.h"
 #include "call_manager_errors.h"
-#include "iservice_registry.h"
 #include "native_call_manager_utils.h"
-#include "system_ability_definition.h"
 #include "telephony_log_wrapper.h"
-#include "tokenid_kit.h"
 
 namespace OHOS {
 namespace Telephony {
-static constexpr const char *OHOS_PERMISSION_GET_CALL_TRANSFER_INFO = "ohos.permission.GET_CALL_TRANSFER_INFO";
-constexpr int PERMISSION_GRANTED = 1;
 const int32_t MAX_LEN = 100000;
 CallAbilityCallbackStub::CallAbilityCallbackStub()
 {
@@ -65,6 +57,8 @@ CallAbilityCallbackStub::CallAbilityCallbackStub()
         [this](MessageParcel &data, MessageParcel &reply) { return OnUpdateCameraCapabilities(data, reply); };
     memberFuncMap_[static_cast<uint32_t>(CallManagerCallAbilityInterfaceCode::UPDATE_PHONE_STATE)] =
         [this](MessageParcel &data, MessageParcel &reply) { return OnUpdatePhoneState(data, reply); };
+    memberFuncMap_[static_cast<uint32_t>(CallManagerCallAbilityInterfaceCode::UPDATE_CALL_STATE)] =
+        [this](MessageParcel &data, MessageParcel &reply) { return OnUpdateCallState(data, reply); };
 #ifdef SUPPORT_RTT_CALL
     memberFuncMap_[static_cast<uint32_t>(CallManagerCallAbilityInterfaceCode::RTT_CALL_EVENT_CHANGE)] =
         [this](MessageParcel &data, MessageParcel &reply) { return OnUpdateRttCallEvent(data, reply); };
@@ -139,6 +133,10 @@ int32_t CallAbilityCallbackStub::OnUpdateCallEvent(MessageParcel &data, MessageP
     if (!data.ContainFileDescriptors()) {
         TELEPHONY_LOGW("sent raw data is less than 32k");
     }
+    if (len != sizeof(CallEventInfo)) {
+        TELEPHONY_LOGE("Invalid parameter, len = %{public}d, expected = %{public}zu", len, sizeof(CallEventInfo));
+        return TELEPHONY_ERR_ARGUMENT_INVALID;
+    }
     if ((parcelPtr = reinterpret_cast<const CallEventInfo *>(data.ReadRawData(sizeof(CallEventInfo)))) == nullptr) {
         TELEPHONY_LOGE("reading raw data failed, length = %d", len);
         return TELEPHONY_ERR_LOCAL_PTR_NULL;
@@ -181,12 +179,7 @@ int32_t CallAbilityCallbackStub::OnUpdateAysncResults(MessageParcel &data, Messa
         case CallResultReportId::GET_CALL_TRANSFER_REPORT_ID:{
             resultInfo.PutIntValue("status", data.ReadInt32());
             resultInfo.PutIntValue("classx", data.ReadInt32());
-            std::string number = data.ReadString();
-            if (HasGetCallTransferPermission()) {
-                resultInfo.PutStringValue("number", "");
-            } else {
-                resultInfo.PutStringValue("number", number);
-            }
+            resultInfo.PutStringValue("number", data.ReadString());
             resultInfo.PutIntValue("type", data.ReadInt32());
             resultInfo.PutIntValue("reason", data.ReadInt32());
             resultInfo.PutIntValue("time", data.ReadInt32());
@@ -462,6 +455,25 @@ int32_t CallAbilityCallbackStub::OnUpdatePhoneState(MessageParcel &data, Message
     return TELEPHONY_SUCCESS;
 }
 
+int32_t CallAbilityCallbackStub::OnUpdateCallState(MessageParcel &data, MessageParcel &reply)
+{
+    if (!data.ContainFileDescriptors()) {
+        TELEPHONY_LOGD("sent raw data is less than 32k");
+    }
+
+    int32_t callId = data.ReadInt32();
+    int32_t numActive = data.ReadInt32();
+    int32_t numHeld = data.ReadInt32();
+    int32_t callState = data.ReadInt32();
+    std::string number = data.ReadString();
+    int32_t result = OnCallStateChange(callId, numActive, numHeld, callState, number);
+    if (!reply.WriteInt32(result)) {
+        TELEPHONY_LOGE("writing parcel failed");
+        return TELEPHONY_ERR_WRITE_REPLY_FAIL;
+    }
+    return TELEPHONY_SUCCESS;
+}
+
 #ifdef SUPPORT_RTT_CALL
 int32_t CallAbilityCallbackStub::OnUpdateRttCallEvent(MessageParcel &data, MessageParcel &reply)
 {
@@ -519,25 +531,5 @@ int32_t CallAbilityCallbackStub::OnUpdateRttCallMessage(MessageParcel &data, Mes
     return TELEPHONY_SUCCESS;
 }
 #endif
-
-bool CallAbilityCallbackStub::HasGetCallTransferPermission()
-{
-    sptr<ISystemAbilityManager> systemAbilityManager =
-        SystemAbilityManagerClient::GetInstance().GetSystemAbilityManager();
-    if (!systemAbilityManager) {
-        return false;
-    }
-    sptr<IRemoteObject> remoteObject = systemAbilityManager->GetSystemAbility(BUNDLE_MGR_SERVICE_SYS_ABILITY_ID);
-    sptr<AppExecFwk::IBundleMgr> proxy = iface_cast<AppExecFwk::IBundleMgr>(remoteObject);
-    if (proxy == nullptr) {
-        return false;
-    }
-    AppExecFwk::BundleInfo bundleInfo;
-    if (proxy->GetBundleInfoForSelf(static_cast<int32_t>(AppExecFwk::BundleFlag::GET_BUNDLE_DEFAULT), bundleInfo)) {
-        return Security::AccessToken::AccessTokenKit::VerifyAccessToken(
-            bundleInfo.applicationInfo.accessTokenId, OHOS_PERMISSION_GET_CALL_TRANSFER_INFO) == PERMISSION_GRANTED;
-    }
-    return false;
-}
 } // namespace Telephony
 } // namespace OHOS

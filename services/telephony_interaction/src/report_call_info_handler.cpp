@@ -25,6 +25,11 @@
 #include "antifraud_service.h"
 #include "thread"
 
+#ifdef CALL_MANAGER_CALL_TRANSFER
+#include "call_manager_utils.h"
+#include "bluetooth_call_connection.h"
+#endif
+
 namespace OHOS {
 namespace Telephony {
 namespace {
@@ -56,6 +61,22 @@ int32_t ReportCallInfoHandler::UpdateCallReportInfo(const CallDetailInfo &info)
         return TELEPHONY_SUCCESS;
     }
 
+#ifdef CALL_MANAGER_CALL_TRANSFER
+    if (IsVoipTransferCall(info)) {
+        return TELEPHONY_SUCCESS;
+    }
+
+    if (IsHostDialMeIgnoreTransferCall(info)) {
+        DelayedSingleton<BluetoothCallConnection>::GetInstance()->DisconnectScoByTransferControl();
+        return TELEPHONY_SUCCESS;
+    }
+
+    if (IsHostAnswerTransferCall(info)) {
+        DisconnectTransferCall(info);
+        return TELEPHONY_SUCCESS;
+    }
+#endif
+
 #ifdef NOT_SUPPORT_MULTICALL
     if (CallObjectManager::IsCallExist(TelCallState::CALL_STATUS_ACTIVE) &&
         info.state == TelCallState::CALL_STATUS_ACTIVE && info.callType == CallType::TYPE_BLUETOOTH) {
@@ -80,18 +101,111 @@ int32_t ReportCallInfoHandler::UpdateCallReportInfo(const CallDetailInfo &info)
     return TELEPHONY_SUCCESS;
 }
 
+#ifdef CALL_MANAGER_CALL_TRANSFER
+bool ReportCallInfoHandler::IsVoipTransferCall(const CallDetailInfo &info)
+{
+    if (!CallManagerUtils::IsTransferCall(info.callType)) {
+        return false;
+    }
+
+    if (strlen(info.phoneNum) > 0) {
+        return false;
+    }
+
+    TELEPHONY_LOGI("ReportCallInfoHandler::IsVoipTransferCall");
+    return true;
+}
+
+bool ReportCallInfoHandler::IsHostDialMeIgnoreTransferCall(const CallDetailInfo &info)
+{
+    if (!CallManagerUtils::IsTransferCall(info.callType)) {
+        return false;
+    }
+
+    std::string number = std::string(info.phoneNum);
+    if (number.size() < PHONE_NUMBER_LEN_DEFAULT) {
+        return false;
+    }
+
+    std::string number0 = CallManagerUtils::GetSelfPhoneNumber(0);
+    std::string number1 = CallManagerUtils::GetSelfPhoneNumber(1);
+    if (number0.size() >= PHONE_NUMBER_LEN_DEFAULT) {
+        if (number.find(number0) != std::string::npos) {
+            TELEPHONY_LOGI("ReportCallInfoHandler::IsHostDialMeIgnoreTransferCall number0");
+            return true;
+        }
+    }
+
+    if (number1.size() >= PHONE_NUMBER_LEN_DEFAULT) {
+        if (number.find(number1) != std::string::npos) {
+            TELEPHONY_LOGI("ReportCallInfoHandler::IsHostDialMeIgnoreTransferCall number1");
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool ReportCallInfoHandler::IsHostAnswerTransferCall(const CallDetailInfo &info)
+{
+    if (info.state != TelCallState::CALL_STATUS_ACTIVE &&
+        info.state != TelCallState::CALL_STATUS_HOLDING) {
+        return false;
+    }
+
+    sptr<CallBase> call = CallObjectManager::GetOneCallObjectByIndexSlotIdAndCallType(
+        info.index, info.accountId, CallType::TYPE_BLUETOOTH, info.phoneIndex);
+    if (call == nullptr) {
+        TELEPHONY_LOGI("ReportCallInfoHandler::IsHostAnswerTransferCall, maybe had local released");
+        return false;
+    }
+
+    if (!call->IsTransferCall()) {
+        return false;
+    }
+
+    if (call->GetAnsweredByPhone()) {
+        return false;
+    }
+
+    TELEPHONY_LOGI("ReportCallInfoHandler::IsHostAnswerTransferCall");
+    return true;
+}
+
+void ReportCallInfoHandler::DisconnectTransferCall(const CallDetailInfo &info)
+{
+    CallDetailInfo callDetailInfo = info;
+    callDetailInfo.state = TelCallState::CALL_STATUS_DISCONNECTED;
+    std::weak_ptr<CallStatusManager> callStatusManagerPtr = callStatusManagerPtr_;
+    TELEPHONY_LOGW("ReportCallInfoHandler::DisconnectTransferCall submit task enter");
+    reportCallInfoQueue.submit([callStatusManagerPtr, callDetailInfo]() {
+        std::shared_ptr<CallStatusManager> managerPtr = callStatusManagerPtr.lock();
+        if (managerPtr == nullptr) {
+            TELEPHONY_LOGE("ReportCallInfoHandler::DisconnectTransferCall managerPtr is null");
+            return;
+        }
+        auto ret = managerPtr->HandleCallReportInfo(callDetailInfo);
+        if (ret != TELEPHONY_SUCCESS) {
+            TELEPHONY_LOGE("ReportCallInfoHandler::DisconnectTransferCall failed! ret:%{public}d", ret);
+        }
+    });
+}
+#endif
+
 #ifdef NOT_SUPPORT_MULTICALL
 void ReportCallInfoHandler::DisconnectBtCallWhenPhoneAnswered(const CallDetailInfo &info)
 {
         TELEPHONY_LOGI("do not report callui when already exist active call index:%{public}d", info.index);
         sptr<CallBase> btCall = CallObjectManager::GetOneCallObjectByIndexSlotIdAndCallType(
-            info.index, DEFAULT_SIM_SLOT_ID, CallType::TYPE_BLUETOOTH);
+            info.index, DEFAULT_SIM_SLOT_ID, CallType::TYPE_BLUETOOTH, info.phoneIndex);
         if (btCall != nullptr) {
             CallDetailInfo detailInfo;
             detailInfo.callType = info.callType;
             detailInfo.accountId = info.accountId;
             detailInfo.index = info.index;
             detailInfo.state = TelCallState::CALL_STATUS_DISCONNECTED;
+            detailInfo.phoneIndex = info.phoneIndex;
+            btCall->SetAnswerType(CallAnswerType::CALL_ANSWERED_ELSEWHER);
             (void)memcpy_s(detailInfo.phoneNum, kMaxNumberLen, info.phoneNum, kMaxNumberLen);
             (void)memset_s(detailInfo.bundleName, kMaxBundleNameLen  + 1, 0, kMaxBundleNameLen + 1);
             int32_t ret = UpdateCallReportInfo(detailInfo);
@@ -141,6 +255,13 @@ void ReportCallInfoHandler::BuildCallDetailsInfo(CallDetailsInfo &info, CallDeta
         callDetailInfo.rttChannelId = (*iter).rttChannelId;
         callDetailInfo.imsDomain = (*iter).imsDomain;
         callDetailsInfo.callVec.push_back(callDetailInfo);
+#ifdef SUPPORT_RTT_CALL
+        sptr<CallBase> call = CallObjectManager::GetOneCallObjectByIndex(callDetailInfo.index);
+        if (call != nullptr && callDetailInfo.callType == CallType::TYPE_IMS) {
+            sptr<IMSCall> imsCall = reinterpret_cast<IMSCall *>(call.GetRefPtr());
+            imsCall->SetRttState(callDetailInfo.rttState);
+        }
+#endif
     }
 }
 
@@ -151,9 +272,22 @@ int32_t ReportCallInfoHandler::UpdateCallsReportInfo(CallDetailsInfo &info)
         return TELEPHONY_ERR_LOCAL_PTR_NULL;
     }
 
+    bool isDevProvisioned = CallStatusManager::GetDevProvisioned() == DEVICE_PROVISION_VALID;
+    bool isOobeComplete = CallStatusManager::GetDevUserSetupCompleteValue() == DEVICE_PROVISION_VALID;
+    if (!isDevProvisioned || !isOobeComplete) {
+        ReportIncomingCallsDropChrEvents(info, isDevProvisioned, isOobeComplete);
+        if (DropIncomingCallInfo(info)) {
+            TELEPHONY_LOGE("UpdateCallsReportInfo call not report in OOBE");
+            return TELEPHONY_SUCCESS;
+        }
+    }
+
     CallDetailsInfo callDetailsInfo;
     callDetailsInfo.slotId = info.slotId;
-    (void)memcpy_s(callDetailsInfo.bundleName, kMaxBundleNameLen, info.bundleName, kMaxBundleNameLen);
+    if (memcpy_s(callDetailsInfo.bundleName, kMaxBundleNameLen + 1, info.bundleName, kMaxBundleNameLen + 1) != EOK) {
+        TELEPHONY_LOGE("memcpy_s bundleName failed");
+        return TELEPHONY_ERR_MEMCPY_FAIL;
+    }
     BuildCallDetailsInfo(info, callDetailsInfo);
     std::weak_ptr<CallStatusManager> callStatusManagerPtr = callStatusManagerPtr_;
     TELEPHONY_LOGW("UpdateCallsReportInfo submit task enter");
@@ -169,21 +303,39 @@ int32_t ReportCallInfoHandler::UpdateCallsReportInfo(CallDetailsInfo &info)
         }
     });
 
-    CallDetailInfo detailInfo;
-    detailInfo.state = TelCallState::CALL_STATUS_UNKNOWN;
-    std::vector<CallDetailInfo>::iterator it = info.callVec.begin();
-    for (; it != info.callVec.end(); ++it) {
-        detailInfo.callType = (*it).callType;
-        detailInfo.accountId = (*it).accountId;
-        detailInfo.state = (*it).state;
-        detailInfo.callMode = (*it).callMode;
-    }
-    if (detailInfo.state == TelCallState::CALL_STATUS_INCOMING) {
-        CallManagerHisysevent::WriteIncomingCallFaultEvent(info.slotId, static_cast<int32_t>(detailInfo.callType),
-            static_cast<int32_t>(detailInfo.callMode), CALL_ERR_SYSTEM_EVENT_HANDLE_FAILURE,
-            "ID HANDLER_UPDATE_CALL_INFO_LIST");
-    }
     return TELEPHONY_SUCCESS;
+}
+
+void ReportCallInfoHandler::ReportIncomingCallsDropChrEvents(
+    const CallDetailsInfo &info, bool isDevProvisioned, bool isOobeComplete)
+{
+    for (const auto &call : info.callVec) {
+        if (call.state != TelCallState::CALL_STATUS_INCOMING) {
+            continue;
+        }
+        if (!isDevProvisioned) {
+            CallManagerHisysevent::ReportCallDropChrEvent(
+                info.slotId, call.index, DROP_CALL_BY_INVALID_DEVICE_PROPERTY);
+        }
+        if (!isOobeComplete) {
+            CallManagerHisysevent::ReportCallDropChrEvent(
+                info.slotId, call.index, DROP_CALL_BY_OOBE);
+        }
+    }
+}
+
+bool ReportCallInfoHandler::DropIncomingCallInfo(CallDetailsInfo &info)
+{
+    auto iter = info.callVec.begin();
+    while (iter != info.callVec.end()) {
+        if (iter->state == TelCallState::CALL_STATUS_INCOMING ||
+            iter->state == TelCallState::CALL_STATUS_WAITING) {
+            iter = info.callVec.erase(iter);
+        } else {
+            ++iter;
+        }
+    }
+    return info.callVec.empty();
 }
 
 int32_t ReportCallInfoHandler::UpdateDisconnectedCause(const DisconnectedDetails &details)

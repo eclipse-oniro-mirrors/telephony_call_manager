@@ -77,8 +77,8 @@
 #include "wired_headset.h"
 #include "call_status_policy.h"
 #include "bluetooth_call.h"
+#include "call_records_handler.h"
 #include "datashare_helper.h"
-#include "incoming_flash_reminder.h"
 
 namespace OHOS {
 namespace Telephony {
@@ -810,8 +810,8 @@ HWTEST_F(ZeroBranch4Test, Telephony_CallControlManager_002, TestSize.Level0)
     ASSERT_NE(callControlManager->SetCallRestriction(INVALID_CALLID, callRestrictionInfo), TELEPHONY_SUCCESS);
     ASSERT_NE(callControlManager->SetCallRestriction(slotId, callRestrictionInfo), TELEPHONY_SUCCESS);
     CallTransferType callTransferType = CallTransferType::TRANSFER_TYPE_BUSY;
-    ASSERT_NE(callControlManager->GetCallTransferInfo(INVALID_CALLID, callTransferType), TELEPHONY_SUCCESS);
-    ASSERT_NE(callControlManager->GetCallTransferInfo(slotId, callTransferType), TELEPHONY_SUCCESS);
+    ASSERT_NE(callControlManager->GetCallTransferInfo(INVALID_CALLID, callTransferType, true), TELEPHONY_SUCCESS);
+    ASSERT_NE(callControlManager->GetCallTransferInfo(slotId, callTransferType, true), TELEPHONY_SUCCESS);
     CallTransferInfo info;
     ASSERT_NE(callControlManager->SetCallTransferInfo(INVALID_CALLID, info), TELEPHONY_SUCCESS);
     ASSERT_NE(callControlManager->SetCallTransferInfo(slotId, info), TELEPHONY_SUCCESS);
@@ -865,8 +865,8 @@ HWTEST_F(ZeroBranch4Test, Telephony_CallControlManager_003, TestSize.Level0)
     ASSERT_NE(callControlManager->SetCallRestriction(INVALID_CALLID, callRestrictionInfo), TELEPHONY_SUCCESS);
     ASSERT_NE(callControlManager->SetCallRestriction(SIM1_SLOTID, callRestrictionInfo), TELEPHONY_SUCCESS);
     CallTransferType callTransferType = CallTransferType::TRANSFER_TYPE_BUSY;
-    ASSERT_NE(callControlManager->GetCallTransferInfo(INVALID_CALLID, callTransferType), TELEPHONY_SUCCESS);
-    ASSERT_NE(callControlManager->GetCallTransferInfo(SIM1_SLOTID, callTransferType), TELEPHONY_SUCCESS);
+    ASSERT_NE(callControlManager->GetCallTransferInfo(INVALID_CALLID, callTransferType, true), TELEPHONY_SUCCESS);
+    ASSERT_NE(callControlManager->GetCallTransferInfo(SIM1_SLOTID, callTransferType, true), TELEPHONY_SUCCESS);
     CallTransferInfo callTransferInfo;
     ASSERT_NE(callControlManager->SetCallTransferInfo(INVALID_CALLID, callTransferInfo), TELEPHONY_SUCCESS);
     ASSERT_NE(callControlManager->SetCallTransferInfo(SIM1_SLOTID, callTransferInfo), TELEPHONY_SUCCESS);
@@ -999,9 +999,10 @@ HWTEST_F(ZeroBranch4Test, Telephony_CallControlManager_005, TestSize.Level0)
     callControlManager->SetVoIPCallState(3);
     callControlManager->SetVoIPCallState(2);
     callControlManager->DisconnectAllCalls();
-    callControlManager->SetVirtualCall(true);
+    callControlManager->SetRemoteControlEnable(true);
     callControlManager->PreloadCallUi(true, callingPid);
     callControlManager->PreloadCallUi(false, callingPid);
+    callControlManager->SetRegMmiCodeCallbackState(true);
     ASSERT_EQ(callControlManager->SetVoIPCallState(0), TELEPHONY_SUCCESS);
 }
 
@@ -1212,6 +1213,7 @@ HWTEST_F(ZeroBranch4Test, Telephony_CallControlManager_010, Function | MediumTes
     std::shared_ptr<CallControlManager> callControlManager = std::make_shared<CallControlManager>();
     callControlManager->Init();
     DialParaInfo info;
+    info.callType = CallType::TYPE_BLUETOOTH;
     sptr<CallBase> call = (std::make_unique<IMSCall>(info)).release();
     call->SetCallType(CallType::TYPE_IMS);
     TelCallState priorState = TelCallState::CALL_STATUS_DIALING;
@@ -1242,10 +1244,6 @@ HWTEST_F(ZeroBranch4Test, Telephony_CallControlManager_010, Function | MediumTes
     call->SetTelCallState(TelCallState::CALL_STATUS_IDLE);
     call->SetCallId(0);
     EXPECT_EQ(callControlManager->PostDialProceed(0, false), CALL_ERR_CALL_STATE_MISMATCH_OPERATION);
-    call->SetTelCallState(TelCallState::CALL_STATUS_DISCONNECTED);
-    EXPECT_EQ(callControlManager->PostDialProceed(0, false), CALL_ERR_CALL_STATE_MISMATCH_OPERATION);
-    call->SetTelCallState(TelCallState::CALL_STATUS_DISCONNECTING);
-    EXPECT_EQ(callControlManager->PostDialProceed(0, false), CALL_ERR_CALL_STATE_MISMATCH_OPERATION);
     call->SetTelCallState(TelCallState::CALL_STATUS_ANSWERED);
     EXPECT_NE(callControlManager->PostDialProceed(0, false), CALL_ERR_CALL_STATE_MISMATCH_OPERATION);
     call->SetTelCallState(TelCallState::CALL_STATUS_WAITING);
@@ -1254,6 +1252,10 @@ HWTEST_F(ZeroBranch4Test, Telephony_CallControlManager_010, Function | MediumTes
     EXPECT_NE(callControlManager->PostDialProceed(0, false), CALL_ERR_CALL_STATE_MISMATCH_OPERATION);
     call->SetTelCallState(TelCallState::CALL_STATUS_ACTIVE);
     EXPECT_NE(callControlManager->SetMuted(false), CALL_ERR_AUDIO_SETTING_MUTE_FAILED);
+    call->SetTelCallState(TelCallState::CALL_STATUS_DISCONNECTING);
+    EXPECT_EQ(callControlManager->PostDialProceed(0, false), CALL_ERR_CALL_STATE_MISMATCH_OPERATION);
+    call->SetTelCallState(TelCallState::CALL_STATUS_DISCONNECTED);
+    EXPECT_EQ(callControlManager->PostDialProceed(0, false), CALL_ERR_CALL_STATE_MISMATCH_OPERATION);
     callControlManager->DisconnectAllCalls();
 }
 
@@ -1304,7 +1306,7 @@ HWTEST_F(ZeroBranch4Test, Telephony_CallControlManager_012, Function | MediumTes
     EXPECT_EQ(callControlManager->SetCallRestriction(-1, restrictionInfo), CALL_ERR_INVALID_SLOT_ID);
     EXPECT_EQ(callControlManager->SetCallRestrictionPassword(-1, CallRestrictionType::RESTRICTION_TYPE_ALL_INCOMING,
         "", ""), CALL_ERR_INVALID_SLOT_ID);
-    EXPECT_EQ(callControlManager->GetCallTransferInfo(-1, CallTransferType::TRANSFER_TYPE_UNCONDITIONAL),
+    EXPECT_EQ(callControlManager->GetCallTransferInfo(-1, CallTransferType::TRANSFER_TYPE_UNCONDITIONAL, true),
         CALL_ERR_INVALID_SLOT_ID);
     CallTransferInfo callTransferInfo;
     EXPECT_EQ(callControlManager->SetCallTransferInfo(-1, callTransferInfo), CALL_ERR_INVALID_SLOT_ID);
@@ -1363,6 +1365,88 @@ HWTEST_F(ZeroBranch4Test, Telephony_CallControlManager_013, Function | MediumTes
     CallObjectManager::callObjectPtrList_.push_back(incomingCall);
     ASSERT_TRUE(callControlManager->HangUpOtherCall(1));
 #endif
+}
+
+/**
+ * @tc.number   Telephony_CallControlManager_014
+ * @tc.name     test CallControlManager
+ * @tc.desc     Function test
+ */
+HWTEST_F(ZeroBranch4Test, Telephony_CallControlManager_014, Function | MediumTest | Level1)
+{
+    CallObjectManager::callObjectPtrList_.clear();
+    std::shared_ptr<CallControlManager> callControlManager = std::make_shared<CallControlManager>();
+    if (callControlManager->CallRequestHandlerPtr_ == nullptr) {
+        callControlManager->CallRequestHandlerPtr_ = std::make_unique<CallRequestHandler>();
+        callControlManager->CallRequestHandlerPtr_->callRequestProcessPtr_ = nullptr;
+    }
+    DialParaInfo dialParaInfo;
+    sptr<CallBase> callObjectPtr = new CSCall(dialParaInfo);
+    callObjectPtr->SetCallId(VALID_CALLID);
+    callObjectPtr->SetCallRunningState(CallRunningState::CALL_RUNNING_STATE_RINGING);
+    callObjectPtr->SetTelCallState(TelCallState::CALL_STATUS_ALERTING);
+    CallObjectManager::AddOneCallObject(callObjectPtr);
+    std::u16string textMessage = u"";
+    EXPECT_EQ(callControlManager->RejectCall(VALID_CALLID, false, textMessage, RejectType::CALL_REJECT_NORMAL),
+        CALL_ERR_ILLEGAL_CALL_OPERATION);
+    CallObjectManager::DeleteOneCallObject(callObjectPtr);
+    CallObjectManager::callObjectPtrList_.clear();
+}
+
+/**
+ * @tc.number   Telephony_CallControlManager_015
+ * @tc.name     test CallControlManager
+ * @tc.desc     Function test
+ */
+HWTEST_F(ZeroBranch4Test, Telephony_CallControlManager_015, Function | MediumTest | Level1)
+{
+    CallObjectManager::callObjectPtrList_.clear();
+    std::shared_ptr<CallControlManager> callControlManager = std::make_shared<CallControlManager>();
+    if (callControlManager->CallRequestHandlerPtr_ == nullptr) {
+        callControlManager->CallRequestHandlerPtr_ = std::make_unique<CallRequestHandler>();
+        callControlManager->CallRequestHandlerPtr_->callRequestProcessPtr_ = nullptr;
+    }
+    DialParaInfo dialParaInfo;
+    sptr<CallBase> callObjectPtr = new CSCall(dialParaInfo);
+    callObjectPtr->SetCallId(VALID_CALLID);
+    callObjectPtr->SetCallRunningState(CallRunningState::CALL_RUNNING_STATE_RINGING);
+    callObjectPtr->SetTelCallState(TelCallState::CALL_STATUS_INCOMING);
+    CallObjectManager::AddOneCallObject(callObjectPtr);
+    std::u16string textMessage = u"";
+    EXPECT_EQ(callControlManager->RejectCall(VALID_CALLID, false, textMessage, RejectType::CALL_REJECT_MISSED_CALL),
+        TELEPHONY_SUCCESS);
+    CallObjectManager::DeleteOneCallObject(callObjectPtr);
+    CallObjectManager::callObjectPtrList_.clear();
+    callControlManager->StartFlashRemind();
+    callControlManager->StopFlashRemind();
+}
+
+/**
+ * @tc.number   Telephony_CallControlManager_016
+ * @tc.name     test CallControlManager
+ * @tc.desc     Function test
+ */
+HWTEST_F(ZeroBranch4Test, Telephony_CallControlManager_016, Function | MediumTest | Level1)
+{
+    CallObjectManager::callObjectPtrList_.clear();
+    std::shared_ptr<CallControlManager> callControlManager = std::make_shared<CallControlManager>();
+    callControlManager->CallRequestHandlerPtr_ = std::make_unique<CallRequestHandler>();
+    callControlManager->CallRequestHandlerPtr_->Init();
+    DialParaInfo dialParaInfo;
+    sptr<CallBase> callObjectPtr = new CSCall(dialParaInfo);
+    callObjectPtr->SetCallId(VALID_CALLID);
+    callObjectPtr->SetCallRunningState(CallRunningState::CALL_RUNNING_STATE_RINGING);
+    callObjectPtr->SetTelCallState(TelCallState::CALL_STATUS_INCOMING);
+    CallObjectManager::AddOneCallObject(callObjectPtr);
+    EXPECT_EQ(callControlManager->RejectCall(VALID_CALLID, false, u"", RejectType::CALL_REJECT_MISSED_CALL),
+        TELEPHONY_SUCCESS);
+    EXPECT_EQ(callObjectPtr->rejectType_, RejectType::CALL_REJECT_MISSED_CALL);
+    callObjectPtr->rejectType_ = RejectType::CALL_REJECT_NORMAL;
+    callObjectPtr->SetCallId(VALID_CALLID + 1);
+    EXPECT_EQ(callControlManager->RejectCall(INVALID_CALLID, false, u"", RejectType::CALL_REJECT_MISSED_CALL),
+        TELEPHONY_SUCCESS);
+    CallObjectManager::DeleteOneCallObject(callObjectPtr);
+    CallObjectManager::callObjectPtrList_.clear();
 }
 
 /**
@@ -1523,7 +1607,7 @@ HWTEST_F(ZeroBranch4Test, Telephony_CallStatusManager_003, TestSize.Level0)
 
     //old call
     DialParaInfo dialParaInfoOld;
-    sptr<OHOS::Telephony::CallBase> oldCall = new BluetoothCall(dialParaInfoOld, "");
+    sptr<OHOS::Telephony::CallBase> oldCall = new BluetoothCall(dialParaInfoOld, "", 0);
     oldCall->SetAccountNumber(phoneNumber);
     oldCall->SetCallId(1);
     oldCall->SetCallCreateTime(oldCallCreateTime);
@@ -1563,7 +1647,7 @@ HWTEST_F(ZeroBranch4Test, Telephony_CallStatusManager_004, TestSize.Level0)
 
     //old call
     DialParaInfo dialParaInfoOld;
-    sptr<OHOS::Telephony::CallBase> oldCall = new BluetoothCall(dialParaInfoOld, "");
+    sptr<OHOS::Telephony::CallBase> oldCall = new BluetoothCall(dialParaInfoOld, "", 0);
     oldCall->SetAccountNumber(phoneNumber);
     oldCall->SetCallId(1);
     oldCall->SetCallCreateTime(oldCallCreateTime);
@@ -1607,7 +1691,7 @@ HWTEST_F(ZeroBranch4Test, Telephony_CallStatusManager_005, TestSize.Level0)
 
     // old call
     DialParaInfo dialParaInfoOld;
-    sptr<OHOS::Telephony::CallBase> oldCall = new BluetoothCall(dialParaInfoOld, "");
+    sptr<OHOS::Telephony::CallBase> oldCall = new BluetoothCall(dialParaInfoOld, "", 0);
     oldCall->SetAccountNumber(phoneNumber);
     oldCall->SetCallId(1);
     oldCall->SetCallCreateTime(oldCallCreateTime);
@@ -1662,6 +1746,7 @@ HWTEST_F(ZeroBranch4Test, Telephony_CallStatusManager_007, TestSize.Level0)
     info.callType = CallType::TYPE_VOIP;
     info.state = TelCallState::CALL_STATUS_INCOMING;
     ASSERT_GT(callStatusManager->HandleCallReportInfo(info), TELEPHONY_ERROR);
+    callStatusManager->UpdateDialingCallInfo(info);
     info.callType = CallType::TYPE_BLUETOOTH;
     info.index = 1;
     info.state = TelCallState::CALL_STATUS_INCOMING;
@@ -1857,13 +1942,17 @@ HWTEST_F(ZeroBranch4Test, Telephony_CallStatusManager_012, TestSize.Level0)
     CallDetailInfo info;
     callStatusManager->callDetailsInfo_[0].callVec.push_back(info);
     callStatusManager->antiFraudSlotId_ = 0;
-    callStatusManager->TriggerAntiFraud(static_cast<int32_t>(AntiFraudState::ANTIFRAUD_STATE_DEFAULT));
+    OHOS::AntiFraudService::AntiFraudResultExt antiFraudResultExt;
+    callStatusManager->TriggerAntiFraud(
+        static_cast<int32_t>(AntiFraudState::ANTIFRAUD_STATE_DEFAULT), antiFraudResultExt);
     callStatusManager->antiFraudIndex_ = -1;
     callStatusManager->antiFraudSlotId_ = 0;
-    callStatusManager->TriggerAntiFraud(static_cast<int32_t>(AntiFraudState::ANTIFRAUD_STATE_RISK));
+    callStatusManager->TriggerAntiFraud(
+        static_cast<int32_t>(AntiFraudState::ANTIFRAUD_STATE_RISK), antiFraudResultExt);
     EXPECT_EQ(callStatusManager->antiFraudSlotId_, -1);
     callStatusManager->antiFraudSlotId_ = 0;
-    callStatusManager->TriggerAntiFraud(static_cast<int32_t>(AntiFraudState::ANTIFRAUD_STATE_FINISHED));
+    callStatusManager->TriggerAntiFraud(
+        static_cast<int32_t>(AntiFraudState::ANTIFRAUD_STATE_NOT_RISK_OR_STOPPED), antiFraudResultExt);
     EXPECT_EQ(callStatusManager->antiFraudSlotId_, -1);
     sleep(WAIT_TIME);
 }
@@ -1954,6 +2043,8 @@ HWTEST_F(ZeroBranch4Test, Telephony_CallStatusManager_014, TestSize.Level0)
     call->SetNumberMarkInfo(markInfo);
     manager->SetupAntiFraudService(call, info);
     EXPECT_EQ(manager->antiFraudIndex_, 0);
+    call->SetAntiFraudState(2);
+    manager->SetupAntiFraudService(call, info);
 }
 
 HWTEST_F(ZeroBranch4Test, Telephony_CallStatusManager_015, TestSize.Level0)
@@ -2041,7 +2132,7 @@ HWTEST_F(ZeroBranch4Test, Telephony_CallStatusManager_019, TestSize.Level0)
     auto audioControl = DelayedSingleton<AudioControlManager>::GetInstance();
     CallObjectManager::callObjectPtrList_.clear();
     DialParaInfo info1;
-    sptr<CallBase> call = new BluetoothCall(info1, "");
+    sptr<CallBase> call = new BluetoothCall(info1, "", 0);
     CallObjectManager::AddOneCallObject(call);
     call->SetCallType(CallType::TYPE_BLUETOOTH);
     audioControl->HandleCallStateUpdated(call, TelCallState::CALL_STATUS_DIALING, TelCallState::CALL_STATUS_DIALING);
@@ -2049,27 +2140,151 @@ HWTEST_F(ZeroBranch4Test, Telephony_CallStatusManager_019, TestSize.Level0)
     audioControl->HandleCallStateUpdated(
         call, TelCallState::CALL_STATUS_ACTIVE, TelCallState::CALL_STATUS_DISCONNECTED);
     ASSERT_FALSE(audioControl->IsScoTemporarilyDisabled());
+    audioControl->HandleCallStateUpdated(call, TelCallState::CALL_STATUS_WAITING, TelCallState::CALL_STATUS_WAITING);
+    ASSERT_TRUE(audioControl->IsScoTemporarilyDisabled());
     CallObjectManager::callObjectPtrList_.clear();
     DelayedSingleton<AudioControlManager>::GetInstance()->UnInit();
 }
 
-HWTEST_F(ZeroBranch4Test, Telephony_CallStatusManager_ActiveHandle_StopTorch, TestSize.Level0)
+/**
+ * @tc.number   CallStatusManagerAlertHandleTest
+ * @tc.name     Test AlertHandle
+ * @tc.desc     When prior state is disconnecting, next state is alter
+ */
+HWTEST_F(ZeroBranch4Test, CallStatusManagerAlertHandleTest, Function | MediumTest | Level1)
 {
-    CallObjectManager::callObjectPtrList_.clear();
-    CallObjectManager::voipCallObjectList_.clear();
-    auto runner = AppExecFwk::EventRunner::Create("handler_incoming_flash_reminder");
-    bool stopped = false;
-    auto task = [&stopped]() {
-        stopped = true;
-    };
-    DelayedSingleton<CallControlManager>::GetInstance()->incomingFlashReminder_ =
-        std::make_shared<IncomingFlashReminder>(runner, task);
-    std::shared_ptr<CallStatusManager> callStatusManager = std::make_shared<CallStatusManager>();
+    auto callStatusManager = std::make_shared<CallStatusManager>();
+    DialParaInfo callInfo;
     CallDetailInfo info;
-    EXPECT_EQ(callStatusManager->ActiveHandle(info), TELEPHONY_ERR_LOCAL_PTR_NULL);
-    sleep(1);
-    EXPECT_EQ(stopped, true);
-    DelayedSingleton<CallControlManager>::GetInstance()->incomingFlashReminder_ = nullptr;
+    info.state = TelCallState::CALL_STATUS_ACTIVE;
+    info.callType = CallType::TYPE_IMS;
+    info.index = 1;
+    info.state = TelCallState::CALL_STATUS_DISCONNECTING;
+    info.accountId = 0;
+    sptr<IMSCall> call = new IMSCall(callInfo);
+    call->SetSlotId(info.accountId);
+    call->SetCallIndex(info.index);
+    call->SetCallType(info.callType);
+    call->SetTelCallState(TelCallState::CALL_STATUS_DISCONNECTING);
+    CallObjectManager::callObjectPtrList_.push_back(call);
+    callStatusManager->AlertHandle(info);
+    EXPECT_EQ(callStatusManager->AlertHandle(info), CALL_ERR_CALL_STATE_MISMATCH_OPERATION);
+    CallObjectManager::callObjectPtrList_.pop_back();
+}
+
+/**
+ * @tc.number   CallStatusManager_FinalizeIncomingState_UpdateCallStateFail
+ * @tc.name     FinalizeIncomingState_UpdateCallStateFail
+ * @tc.desc     When UpdateCallState returns failure, FinalizeIncomingState should return the failure
+ */
+HWTEST_F(ZeroBranch4Test, CallStatusManager_FinalizeIncomingState, Function | MediumTest | Level1)
+{
+    auto callStatusManager = std::make_shared<CallStatusManager>();
+    ASSERT_NE(callStatusManager, nullptr);
+    DialParaInfo paraInfo;
+    paraInfo.callType = CallType::TYPE_IMS;
+    sptr<CallBase> call = new IMSCall(paraInfo);
+    ASSERT_NE(call, nullptr);
+    call->SetCallRunningState(CallRunningState::CALL_RUNNING_STATE_RINGING);
+    TelCallState nextState = TelCallState::CALL_STATUS_INCOMING;
+    CallObjectManager::callObjectPtrList_.clear();
+    CallObjectManager::AddOneCallObject(call);
+    int32_t ret = callStatusManager->FinalizeIncomingState(call, nextState);
+    EXPECT_NE(ret, TELEPHONY_SUCCESS);
+    CallObjectManager::DeleteOneCallObject(call);
+}
+ 
+/**
+ * @tc.number   CallStatusManager_FinalizeIncomingState
+ * @tc.name     FinalizeIncomingState_FilterResultsDisposeFail
+ * @tc.desc     When FilterResultsDispose returns failure, FinalizeIncomingState should return the failure
+ */
+HWTEST_F(ZeroBranch4Test, CallStatusManager_FinalizeIncomingState_Fail, Function | MediumTest | Level1)
+{
+    auto callStatusManager = std::make_shared<CallStatusManager>();
+    ASSERT_NE(callStatusManager, nullptr);
+    CallObjectManager::callObjectPtrList_.clear();
+    CallDetailInfo info;
+    info.state = TelCallState::CALL_STATUS_INCOMING;
+    info.callType = CallType::TYPE_IMS;
+    info.callMode = VideoStateType::TYPE_VOICE;
+    std::string number = "123456";
+    memcpy_s(&info.phoneNum, kMaxNumberLen, number.c_str(), number.length());
+    info.index = 1;
+    info.accountId = 0;
+    sptr<CallBase> call = callStatusManager->CreateNewCall(info, CallDirection::CALL_DIRECTION_IN);
+    ASSERT_NE(call, nullptr);
+    CallObjectManager::AddOneCallObject(call);
+    TelCallState nextState = TelCallState::CALL_STATUS_INCOMING;
+    callStatusManager->CallFilterCompleteResult(info);
+    int32_t ret = callStatusManager->FinalizeIncomingState(call, nextState);
+    EXPECT_NE(ret, TELEPHONY_SUCCESS);
+    CallObjectManager::DeleteOneCallObject(call);
+}
+ 
+/**
+ * @tc.number   CallStatusManager_FinalizeIncomingState_Success
+ * @tc.name     FinalizeIncomingState_Success
+ * @tc.desc     When both UpdateCallState and FilterResultsDispose succ, FinalizeIncomingState should succeed
+ */
+HWTEST_F(ZeroBranch4Test, CallStatusManager_FinalizeIncomingState_Success, Function | MediumTest | Level1)
+{
+    auto callStatusManager = std::make_shared<CallStatusManager>();
+    ASSERT_NE(callStatusManager, nullptr);
+    CallObjectManager::callObjectPtrList_.clear();
+    CallDetailInfo info;
+    info.state = TelCallState::CALL_STATUS_INCOMING;
+    info.callType = CallType::TYPE_IMS;
+    info.callMode = VideoStateType::TYPE_VOICE;
+    std::string number = "123456";
+    memcpy_s(&info.phoneNum, kMaxNumberLen, number.c_str(), number.length());
+    info.index = 1;
+    info.accountId = 0;
+    sptr<CallBase> call = callStatusManager->CreateNewCall(info, CallDirection::CALL_DIRECTION_IN);
+    ASSERT_NE(call, nullptr);
+    call->SetCallRunningState(CallRunningState::CALL_RUNNING_STATE_RINGING);
+    CallObjectManager::AddOneCallObject(call);
+    TelCallState nextState = TelCallState::CALL_STATUS_INCOMING;
+    int32_t ret = callStatusManager->FinalizeIncomingState(call, nextState);
+    EXPECT_EQ(ret, TELEPHONY_SUCCESS);
+    CallObjectManager::DeleteOneCallObject(call);
+}
+ 
+/**
+ * @tc.number   CallStatusManager_FinalizeIncomingState_NullCall
+ * @tc.name     FinalizeIncomingState_NullCall
+ * @tc.desc     When call is nullptr, FinalizeIncomingState should return error
+ */
+HWTEST_F(ZeroBranch4Test, CallStatusManager_FinalizeIncomingState_NullCall, Function | MediumTest | Level1)
+{
+    auto callStatusManager = std::make_shared<CallStatusManager>();
+    ASSERT_NE(callStatusManager, nullptr);
+    sptr<CallBase> nullCall = nullptr;
+    TelCallState nextState = TelCallState::CALL_STATUS_INCOMING;
+    int32_t ret = callStatusManager->FinalizeIncomingState(nullCall, nextState);
+    EXPECT_NE(ret, TELEPHONY_SUCCESS);
+}
+ 
+/**
+ * @tc.number   CallStatusManager_IncomingHandle_BluetoothCall
+ * @tc.name     IncomingHandle_BluetoothCall_YellowPageUpdate
+ * @tc.desc     When GetCallType() is TYPE_BLUETOOTH, YellowPageAndMarkUpdate should be called
+ */
+HWTEST_F(ZeroBranch4Test, CallStatusManager_IncomingHandle_BluetoothCall, Function | MediumTest | Level1)
+{
+    auto callStatusManager = std::make_shared<CallStatusManager>();
+    ASSERT_NE(callStatusManager, nullptr);
+    CallObjectManager::callObjectPtrList_.clear();
+    CallDetailInfo info;
+    info.state = TelCallState::CALL_STATUS_INCOMING;
+    info.callType = CallType::TYPE_BLUETOOTH;
+    info.callMode = VideoStateType::TYPE_VOICE;
+    info.index = 1;
+    info.accountId = 0;
+    std::string number = "12345678901";
+    memcpy_s(&info.phoneNum, kMaxNumberLen, number.c_str(), number.length());
+    ASSERT_GT(callStatusManager->IncomingHandle(info), TELEPHONY_ERROR);
+    CallObjectManager::callObjectPtrList_.clear();
 }
 } // namespace Telephony
 } // namespace OHOS

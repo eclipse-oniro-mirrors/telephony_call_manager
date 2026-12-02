@@ -25,7 +25,8 @@ static constexpr const char *PLACE_CALL = "ohos.permission.PLACE_CALL";
 static constexpr const char *ANSWER_CALL = "ohos.permission.ANSWER_CALL";
 static constexpr const char *SET_TELEPHONY_STATE = "ohos.permission.SET_TELEPHONY_STATE";
 static constexpr const char *GET_TELEPHONY_STATE = "ohos.permission.GET_TELEPHONY_STATE";
-
+static constexpr const char *OHOS_PERMISSION_DIRECT_CALL = "ohos.permission.DIRECT_CALL";
+static constexpr const char *OHOS_PERMISSION_GET_CALL_TRANSFER_INFO = "ohos.permission.GET_CALL_TRANSFER_INFO";
 static std::unordered_map<int32_t, const char *> eventNameMap_ = {
     { CALL_MANAGER_DIAL_CALL, "dial" },
     { CALL_MANAGER_ANSWER_CALL, "answer" },
@@ -58,6 +59,8 @@ static std::unordered_map<int32_t, const char *> eventNameMap_ = {
     { CALL_MANAGER_QUERY_CAMERA_CAPABILITIES, "queryCameraCapabilities" },
     { CALL_MANAGER_CANCEL_CALL_UPGRADE, "cancelCallUpgrade" },
     { CALL_MANAGER_SEND_USSD_RESPONSE, "sendUssdResponse" },
+    { CALL_MANAGER_DIRECT_CALL, "makeDirectCall" },
+    { CALL_MANAGER_GET_CALL_TRANSFER_STATE_BY_NUMBER, "getCallTransferInfo"},
 };
 
 static std::unordered_map<int32_t, const char *> eventPermissionMap_ = {
@@ -91,6 +94,8 @@ static std::unordered_map<int32_t, const char *> eventPermissionMap_ = {
     { CALL_MANAGER_QUERY_CAMERA_CAPABILITIES, GET_TELEPHONY_STATE },
     { CALL_MANAGER_CANCEL_CALL_UPGRADE, PLACE_CALL },
     { CALL_MANAGER_SEND_USSD_RESPONSE, SET_TELEPHONY_STATE },
+    { CALL_MANAGER_DIRECT_CALL, OHOS_PERMISSION_DIRECT_CALL },
+    { CALL_MANAGER_GET_CALL_TRANSFER_STATE_BY_NUMBER, OHOS_PERMISSION_GET_CALL_TRANSFER_INFO },
 };
 
 std::string NapiCallManagerUtils::GetEventName(int32_t eventId)
@@ -264,7 +269,7 @@ bool NapiCallManagerUtils::GetUssdStringProperty(
         napi_status getStringStatus =
             napi_get_value_string_utf8(env, value, tmpStr, MESSAGE_CONTENT_MAXIMUM_LIMIT, &len);
         if (getStringStatus == napi_ok && len > 0) {
-            result = std::string(tmpStr, len);
+            result = std::string(tmpStr);
             return true;
         }
     }

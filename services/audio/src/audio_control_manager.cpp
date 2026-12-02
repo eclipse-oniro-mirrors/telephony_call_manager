@@ -39,6 +39,10 @@
 #include "int_wrapper.h"
 #include "voip_call.h"
 
+#ifdef CALL_MANAGER_CALL_TRANSFER
+#include "bluetooth_call.h"
+#endif
+
 namespace OHOS {
 namespace Telephony {
 using namespace AudioStandard;
@@ -47,11 +51,12 @@ constexpr int32_t VOICE_TYPE = 0;
 constexpr int32_t CRS_TYPE = 2;
 constexpr int32_t CALL_ENDED_PLAY_TIME = 300;
 constexpr uint64_t UNMUTE_SOUNDTONE_DELAY_TIME = 500000;
+constexpr int32_t WAIT_TONE_STOPPED_TIME = 1000; // ms
 const int16_t MIN_MULITY_ACTIVE_CALL_COUNT = 1;
 const int16_t MIN_DC_MULITY_ACTIVE_CALL_COUNT = 2;
 const int32_t AUDIO_EVENT_MUTED_RINGTONE = 4;
-const int32_t MAX_RINGTONE_RETRY_COUNT = 3;
-const int32_t RINGTONE_RETRY_TIME = 100;
+const int32_t MAX_RINGTONE_RETRY_COUNT = 5;
+const int32_t RINGTONE_RETRY_TIME = 200;
 bool AudioControlManager::isIncomingConflict_ = false;
 ffrt::mutex AudioControlManager::incomingMutex_ = {};
 
@@ -86,6 +91,9 @@ void AudioControlManager::UnInit()
         TELEPHONY_LOGE("ring_ is nullptr ignore UnRegisterObserver");
     }
 #endif
+    if (sound_ != nullptr) {
+        sound_->ReleaseRenderer();
+    }
 }
 
 void AudioControlManager::UpdateForegroundLiveCall()
@@ -119,6 +127,20 @@ void AudioControlManager::UpdateForegroundLiveCall()
         bool currentMute = DelayedSingleton<AudioProxy>::GetInstance()->IsMicrophoneMute();
         if (frontCallMute != currentMute) {
             SetMute(frontCallMute);
+        }
+    } else if (liveCall->GetTelCallState() == TelCallState::CALL_STATUS_WAITING) {
+        if (CallObjectManager::IsVoipCallExist()) {
+            TELEPHONY_LOGI("MeeTime call confict");
+            return;
+        }
+        TELEPHONY_LOGI("Resume waiting to ringing");
+        StopWaitingTone();
+        auto callControlManager = DelayedSingleton<CallControlManager>::GetInstance();
+        if (callControlManager != nullptr && callControlManager->GetIsWearableDevice() &&
+            callControlManager->IsNotWearOnWrist()) {
+            PlayForNoRing();
+        } else {
+            PlayRingtone();
         }
     }
 }
@@ -178,6 +200,9 @@ void AudioControlManager::CallStateUpdated(
         isIncomingConflict_ = false;
     }
     UpdateForegroundLiveCall();
+    if (totalCalls_.empty()) {
+        isSetAudioDeviceByUser_ = false;
+    }
 }
 
 void AudioControlManager::VideoStateUpdated(
@@ -258,7 +283,6 @@ void AudioControlManager::CheckTypeAndSetAudioDevice(sptr<CallBase> &callObjectP
         if (IsExternalAudioDevice(initDeviceType)) {
             device.deviceType = initDeviceType;
         }
-        TELEPHONY_LOGI("set device type, type: %{public}d", static_cast<int32_t>(device.deviceType));
         SetAudioDevice(device);
     } else if (!isAudioOnSink && !isSetAudioDeviceByUser_ && IsVideoCall(priorVideoState) &&
                !IsVideoCall(nextVideoState)) {
@@ -266,17 +290,12 @@ void AudioControlManager::CheckTypeAndSetAudioDevice(sptr<CallBase> &callObjectP
         if (IsExternalAudioDevice(initDeviceType)) {
             device.deviceType = initDeviceType;
         }
-        TELEPHONY_LOGI("set device type, type: %{public}d", static_cast<int32_t>(device.deviceType));
         SetAudioDevice(device);
     }
 }
 
 void AudioControlManager::UpdateDeviceType(const sptr<CallBase> &callObjectPtr)
 {
-    auto audioDeviceManager = DelayedSingleton<AudioDeviceManager>::GetInstance();
-    if (audioDeviceManager == nullptr) {
-        return;
-    }
     sptr<CallBase> foregroundCall = callObjectPtr;
     if (callObjectPtr == nullptr) {
         foregroundCall = CallObjectManager::GetForegroundCall();
@@ -291,6 +310,18 @@ void AudioControlManager::UpdateDeviceType(const sptr<CallBase> &callObjectPtr)
         TELEPHONY_LOGE("other call not need control audio");
         return;
     }
+    auto audioDeviceManager = DelayedSingleton<AudioDeviceManager>::GetInstance();
+    if (audioDeviceManager == nullptr) {
+        return;
+    }
+    if (foregroundCall->GetCrsType() == CRS_TYPE && !IsVideoCall(foregroundCall->GetVideoStateType())) {
+        audioDeviceManager->SetSpeakerDeactive();
+    }
+    UpdateDeviceForForegroundCall(foregroundCall);
+}
+
+void AudioControlManager::UpdateDeviceForForegroundCall(const sptr<CallBase> &foregroundCall)
+{
     AudioDevice device = {
         .deviceType = AudioDeviceType::DEVICE_SPEAKER,
         .address = { 0 },
@@ -301,20 +332,36 @@ void AudioControlManager::UpdateDeviceType(const sptr<CallBase> &callObjectPtr)
         if (IsExternalAudioDevice(initDeviceType)) {
             device.deviceType = initDeviceType;
         }
-        TELEPHONY_LOGI("set device type, type: %{public}d", static_cast<int32_t>(device.deviceType));
         SetAudioDevice(device);
-    } else {
-        if (audioDeviceManager->IsSpeakerMode()) {
-            audioDeviceManager->SetAudioDeviceByAudioMode(false, true);
-        } else {
-            AudioDeviceType currentDeviceType = audioDeviceManager->GetCurrentAudioDevice();
-            TELEPHONY_LOGI("GetCurrentAudioDevice: %{public}d,initDeviceType: %{public}d",
-                static_cast<int32_t>(currentDeviceType), static_cast<int32_t>(initDeviceType));
-            if (initDeviceType != currentDeviceType) {
-                device.deviceType = initDeviceType;
-                SetAudioDevice(device);
-            }
-        }
+        return;
+    }
+#ifdef SUPPORT_DSOFTBUS
+    auto dcMgrInstance = DelayedSingleton<DistributedCommunicationManager>::GetInstance();
+    if (dcMgrInstance != nullptr && dcMgrInstance->IsAudioOnSink()) {
+        return;
+    }
+#endif
+    auto audioDeviceManager = DelayedSingleton<AudioDeviceManager>::GetInstance();
+    auto distributedCallManager = DelayedSingleton<DistributedCallManager>::GetInstance();
+    if (audioDeviceManager == nullptr || distributedCallManager == nullptr) {
+        return;
+    }
+    if (!foregroundCall->GetAnsweredByPhone() || distributedCallManager->IsDistributedCarDeviceOnline()) {
+        return;
+    }
+    if (isSetAudioDeviceByUser_) {
+        return;
+    }
+    if (audioDeviceManager->IsSpeakerMode()) {
+        audioDeviceManager->SetAudioDeviceByAudioMode(false, true);
+        return;
+    }
+    AudioDeviceType currentDeviceType = audioDeviceManager->GetCurrentAudioDevice();
+    TELEPHONY_LOGI("GetCurrentAudioDevice: %{public}d,initDeviceType: %{public}d",
+        static_cast<int32_t>(currentDeviceType), static_cast<int32_t>(initDeviceType));
+    if (initDeviceType != currentDeviceType) {
+        device.deviceType = initDeviceType;
+        SetAudioDevice(device);
     }
 }
 
@@ -401,9 +448,11 @@ bool AudioControlManager::PreHandleAnswerdState(
     if (callStateProcessor == nullptr) {
         return false;
     }
+    bool isIncomingToAnswer = (nextState == TelCallState::CALL_STATUS_ANSWERED &&
+        priorState == TelCallState::CALL_STATUS_INCOMING);
     auto callId = callObjectPtr->GetCallID();
     if (!callObjectPtr->GetAnsweredByPhone()) {
-        if (nextState == TelCallState::CALL_STATUS_ANSWERED && priorState == TelCallState::CALL_STATUS_INCOMING) {
+        if (isIncomingToAnswer) {
             TELEPHONY_LOGI("user answered, mute ringer instead of release renderer");
             callStateProcessor->DeleteCall(callId, priorState);
             callObjectPtr->SetIsAnsweredByPhone(true);
@@ -421,9 +470,15 @@ bool AudioControlManager::PreHandleAnswerdState(
 
     if (callObjectPtr->GetAnsweredByPhone()) {
         if (isMtCallActived || (nextState == TelCallState::CALL_STATUS_INCOMING && nextState == priorState) ||
-            (nextState == TelCallState::CALL_STATUS_ANSWERED && priorState == TelCallState::CALL_STATUS_INCOMING)) {
+            isIncomingToAnswer) {
             callStateProcessor->DeleteCall(callId, priorState);
-            TELEPHONY_LOGI("not need into audio state machine");
+            if (isIncomingToAnswer && soundState_ == SoundState::STOPPED) {
+                // PlaySoundTone may not have started when the first "Answered" state is received,
+                // need to retry executing PlaySoundTone here.
+                ProcessAudioWhenCallActive(callObjectPtr);
+            } else {
+                TELEPHONY_LOGI("No need into audio state machine");
+            }
             return false;
         }
 
@@ -449,7 +504,7 @@ void AudioControlManager::HandleCallStateUpdated(
     }
     if (callObjectPtr->GetCallType() == CallType::TYPE_BLUETOOTH) {
         if (!IsScoTemporarilyDisabled() && (priorState == TelCallState::CALL_STATUS_DIALING || priorState ==
-            TelCallState::CALL_STATUS_INCOMING)) {
+            TelCallState::CALL_STATUS_INCOMING || priorState == TelCallState::CALL_STATUS_WAITING)) {
             ExcludeBluetoothSco();
         }
         if (nextState == TelCallState::CALL_STATUS_DISCONNECTED) {
@@ -463,7 +518,7 @@ void AudioControlManager::HandleCallStateUpdated(
     if (priorState == nextState) {
         TELEPHONY_LOGI("prior state equals next state");
         if (callObjectPtr->GetCallType() == CallType::TYPE_BLUETOOTH) {
-            ApplyFocusForBlueToothCall(nextState);
+            ApplyFocusForBlueToothCall(callObjectPtr, nextState);
         }
         return;
     }
@@ -547,7 +602,7 @@ void AudioControlManager::HandleNextState(sptr<CallBase> &callObjectPtr, TelCall
     DelayedSingleton<AudioSceneProcessor>::GetInstance()->ProcessEvent(event);
 }
 
-void AudioControlManager::ApplyFocusForBlueToothCall(TelCallState nextState)
+void AudioControlManager::ApplyFocusForBlueToothCall(const sptr<CallBase> &callObjectPtr, TelCallState nextState)
 {
     if (nextState == TelCallState::CALL_STATUS_ACTIVE || nextState == TelCallState::CALL_STATUS_ALERTING) {
         if (!IsScoTemporarilyDisabled()) {
@@ -555,7 +610,7 @@ void AudioControlManager::ApplyFocusForBlueToothCall(TelCallState nextState)
         }
         TELEPHONY_LOGI("first call state %{public}d from cellphone", nextState);
         if (soundState_ == SoundState::STOPPED) {
-            PlaySoundtone();
+            PlaySoundtone(callObjectPtr);
         }
     }
 }
@@ -621,19 +676,22 @@ void AudioControlManager::ProcessSoundtone(sptr<CallBase> &callObjectPtr)
     if (!callObjectPtr->GetAnsweredByPhone()) {
         minMulityCall = MIN_DC_MULITY_ACTIVE_CALL_COUNT;
     }
-    if (((CallObjectManager::GetCurrentCallNum() - ringCallCount) < minMulityCall)) {
-        if (isCrsStartSoundTone_ == true) {
-            if (callObjectPtr->GetAnsweredByPhone()) {
-                ResumeCrsSoundTone();
-            }
-        } else {
-            TELEPHONY_LOGI("local ring  MT call is answer, now playsoundtone");
-            StopSoundtone();
-            PlaySoundtone();
-            if (callObjectPtr->GetCallRunningState() == CallRunningState::CALL_RUNNING_STATE_RINGING) {
-                TELEPHONY_LOGI("mute when mt call is answer");
-                DelayedSingleton<AudioProxy>::GetInstance()->SetVoiceRingtoneMute(true);
-            }
+    if (((CallObjectManager::GetCurrentCallNum() - ringCallCount) >= minMulityCall)) {
+        TELEPHONY_LOGI("No call needs to process soundtone");
+        return;
+    }
+
+    if (isCrsStartSoundTone_ == true) {
+        if (callObjectPtr->GetAnsweredByPhone()) {
+            ResumeCrsSoundTone();
+        }
+    } else {
+        TELEPHONY_LOGI("local ring  MT call is answer, now playsoundtone");
+        StopSoundtone();
+        PlaySoundtone(callObjectPtr);
+        if (callObjectPtr->GetCallRunningState() == CallRunningState::CALL_RUNNING_STATE_RINGING) {
+            TELEPHONY_LOGI("mute when mt call is answer");
+            DelayedSingleton<AudioProxy>::GetInstance()->SetVoiceRingtoneMute(true);
         }
     }
 }
@@ -905,6 +963,20 @@ bool AudioControlManager::IsSystemVideoRing(sptr<CallBase> &callObjectPtr)
     }
 }
 
+bool AudioControlManager::SetRemoteControlEnable(bool isRemoteControlEnable)
+{
+    bool res = AudioStandard::AudioSystemManager::GetInstance()->SetVirtualCall(!isRemoteControlEnable);
+    TELEPHONY_LOGI("SetRemoteControlEnable: %{public}d, res: %{public}d.", isRemoteControlEnable, res);
+    return res;
+}
+
+bool AudioControlManager::GetRemoteControlEnable()
+{
+    bool isRemoteControlEnable = !AudioStandard::AudioSystemManager::GetInstance()->GetVirtualCall();
+    TELEPHONY_LOGI("GetRemoteControlEnable res: %{public}d.", isRemoteControlEnable);
+    return isRemoteControlEnable;
+}
+
 bool AudioControlManager::PlayRingtone()
 {
     if (!ShouldPlayRingtone()) {
@@ -921,7 +993,7 @@ bool AudioControlManager::PlayRingtone()
     ContactInfo contactInfo = incomingCall->GetCallerInfo();
     AudioStandard::AudioRingerMode ringMode = DelayedSingleton<AudioProxy>::GetInstance()->GetRingerMode();
     if (incomingCall->GetCrsType() == CRS_TYPE) {
-        return DealCrsScene(ringMode, info.accountId);
+        return DealCrsScene(incomingCall, ringMode, info.accountId);
     }
     if (CallObjectManager::IsVideoRing(contactInfo.personalNotificationRingtone, contactInfo.ringtonePath)) {
         if ((ringMode == AudioStandard::AudioRingerMode::RINGER_MODE_NORMAL && IsRingingVibrateModeOn()) ||
@@ -973,7 +1045,15 @@ void AudioControlManager::PlayRing(const sptr<CallBase>& incomingCall, const Cal
         return;
     }
     if (incomingCall->GetCallType() == CallType::TYPE_BLUETOOTH) {
+#ifdef CALL_MANAGER_CALL_TRANSFER
+        if (incomingCall->IsTransferCall()) {
+            ret = ring_->Play(info.accountId, contactInfo.ringtonePath, Media::HapticStartupMode::FAST, true);
+        } else {
+            ret = ring_->Play(info.accountId, contactInfo.ringtonePath, Media::HapticStartupMode::FAST);
+        }
+#else
         ret = ring_->Play(info.accountId, contactInfo.ringtonePath, Media::HapticStartupMode::FAST);
+#endif
     } else {
         ret = ring_->Play(info.accountId, contactInfo.ringtonePath, Media::HapticStartupMode::DEFAULT);
     }
@@ -1009,7 +1089,8 @@ bool AudioControlManager::PlayForNoRing()
     return isStarted;
 }
 
-bool AudioControlManager::DealCrsScene(const AudioStandard::AudioRingerMode &ringMode, int32_t accountId)
+bool AudioControlManager::DealCrsScene(const sptr<CallBase> incomingCall,
+    const AudioStandard::AudioRingerMode &ringMode, int32_t accountId)
 {
     std::lock_guard<ffrt::mutex> lock(crsMutex_);
     if (!isCrsVibrating_ && (ringMode != AudioStandard::AudioRingerMode::RINGER_MODE_SILENT)
@@ -1033,7 +1114,7 @@ bool AudioControlManager::DealCrsScene(const AudioStandard::AudioRingerMode &rin
             TELEPHONY_LOGI("crs ring tone should be speaker");
             SetAudioDevice(device);
         }
-        if (PlaySoundtone()) {
+        if (PlaySoundtone(incomingCall)) {
             TELEPHONY_LOGI("type_crs palySoundTone in normal mode");
             AdjustVolumesForCrs();
             return true;
@@ -1042,6 +1123,10 @@ bool AudioControlManager::DealCrsScene(const AudioStandard::AudioRingerMode &rin
         HILOG_COMM_ERROR("play soundtone fail.");
         return false;
     } else {
+        if (ring_ == nullptr) {
+            TELEPHONY_LOGE("ring_ is nullptr");
+            return false;
+        }
         ring_->Play(accountId, "", Media::HapticStartupMode::DEFAULT);
         TELEPHONY_LOGI("type_crs palyRingTone in silent and vibrat mode");
         return true;
@@ -1113,8 +1198,12 @@ bool AudioControlManager::ShouldPlaySoundTone()
     return true;
 }
 
-bool AudioControlManager::PlaySoundtone()
+bool AudioControlManager::PlaySoundtone(const sptr<CallBase> &callObjectPtr)
 {
+    if (callObjectPtr == nullptr) {
+        TELEPHONY_LOGE("AudioControlManager::PlaySoundtone callObjectPtr is nullptr");
+        return false;
+    }
     if (!ShouldPlaySoundTone()) {
         return false;
     }
@@ -1129,7 +1218,14 @@ bool AudioControlManager::PlaySoundtone()
             return false;
         }
     }
-    if (sound_->Play() != TELEPHONY_SUCCESS) {
+    StreamUsage streamUsage = StreamUsage::STREAM_USAGE_VOICE_MODEM_COMMUNICATION;
+#ifdef CALL_MANAGER_CALL_TRANSFER
+    if (callObjectPtr->IsTransferCall()) {
+        streamUsage = StreamUsage::STREAM_USAGE_VOICE_TRANSFER_COMMUNICATION;
+        TELEPHONY_LOGI("playsoundtone with stream STREAM_USAGE_VOICE_TRANSFER_COMMUNICATION");
+    }
+#endif
+    if (sound_->Play(streamUsage) != TELEPHONY_SUCCESS) {
         TELEPHONY_LOGE("play soundtone failed");
         return false;
     }
@@ -1146,6 +1242,15 @@ bool AudioControlManager::StopSoundtone()
     if (sound_ == nullptr) {
         TELEPHONY_LOGE("sound_ is nullptr");
         return false;
+    }
+    {
+        std::unique_lock<ffrt::recursive_mutex> lock(toneStateLock_);
+        while (toneState_ != ToneState::STOPPED) {
+            if (toneStateCv_.wait_for(lock, std::chrono::milliseconds(WAIT_TONE_STOPPED_TIME)) ==
+                std::cv_status::timeout) {
+                break;
+            }
+        }
     }
     DelayedSingleton<AudioProxy>::GetInstance()->SetVoiceRingtoneMute(false);
     if (sound_->Stop() != TELEPHONY_SUCCESS) {
@@ -1390,7 +1495,7 @@ void AudioControlManager::PlayCallEndedTone()
         HandleNotNormalRingerMode();
         return;
     }
-    std::lock_guard<std::recursive_mutex> lock(toneStateLock_);
+    std::unique_lock<ffrt::recursive_mutex> lock(toneStateLock_);
     if (toneState_ == ToneState::TONEING) {
         StopCallTone();
     }
@@ -1404,18 +1509,28 @@ void AudioControlManager::PlayCallEndedTone()
         return;
     }
     toneState_ = ToneState::CALLENDED;
-    std::this_thread::sleep_for(std::chrono::milliseconds(CALL_ENDED_PLAY_TIME));
-    toneState_ = ToneState::TONEING;
-    if (StopCallTone() != TELEPHONY_SUCCESS) {
-        TELEPHONY_LOGE("stop call ended tone failed");
-        return;
-    }
+    lock.unlock();
+
+    std::weak_ptr<AudioControlManager> weakPtr = shared_from_this();
+    ffrt::submit([weakPtr]() {
+        std::shared_ptr<AudioControlManager> audioControlPtr = weakPtr.lock();
+        if (audioControlPtr == nullptr) {
+            return;
+        }
+        std::lock_guard<ffrt::recursive_mutex> lock(audioControlPtr->toneStateLock_);
+        std::this_thread::sleep_for(std::chrono::milliseconds(CALL_ENDED_PLAY_TIME));
+        audioControlPtr->toneState_ = ToneState::TONEING;
+        if (audioControlPtr->StopCallTone() != TELEPHONY_SUCCESS) {
+            TELEPHONY_LOGE("stop call ended tone failed");
+            return;
+        }
+    });
 }
 
 void AudioControlManager::HandleNotNormalRingerMode()
 {
     TELEPHONY_LOGE("ringer mode is not normal");
-    std::lock_guard<std::recursive_mutex> lock(toneStateLock_);
+    std::lock_guard<ffrt::recursive_mutex> lock(toneStateLock_);
     if (toneState_ == ToneState::TONEING) {
         StopCallTone();
         TELEPHONY_LOGI("ringer mode is not normal, stop call tone!");
@@ -1483,7 +1598,7 @@ void AudioControlManager::SetSoundState(SoundState state)
 
 void AudioControlManager::SetToneState(ToneState state)
 {
-    std::lock_guard<std::recursive_mutex> lock(toneStateLock_);
+    std::lock_guard<ffrt::recursive_mutex> lock(toneStateLock_);
     toneState_ = state;
 }
 
@@ -1522,7 +1637,7 @@ bool AudioControlManager::IsAudioActivated() const
 
 int32_t AudioControlManager::PlayCallTone(ToneDescriptor type)
 {
-    std::lock_guard<std::recursive_mutex> lock(toneStateLock_);
+    std::lock_guard<ffrt::recursive_mutex> lock(toneStateLock_);
     if (toneState_ == ToneState::TONEING) {
         TELEPHONY_LOGE("callTone is already playing");
         return CALL_ERR_AUDIO_TONE_PLAY_FAILED;
@@ -1544,32 +1659,35 @@ int32_t AudioControlManager::PlayCallTone(ToneDescriptor type)
 int32_t AudioControlManager::StopCallTone()
 {
     TELEPHONY_LOGI("stop call tone enter");
-    std::lock_guard<std::recursive_mutex> lock(toneStateLock_);
-    if (toneState_ == ToneState::STOPPED) {
-        TELEPHONY_LOGI("tone is already stopped");
-        return TELEPHONY_SUCCESS;
+    {
+        std::lock_guard<ffrt::recursive_mutex> lock(toneStateLock_);
+        if (toneState_ == ToneState::STOPPED) {
+            TELEPHONY_LOGI("tone is already stopped");
+            return TELEPHONY_SUCCESS;
+        }
+        if (toneState_ == ToneState::CALLENDED) {
+            TELEPHONY_LOGE("call ended tone is running");
+            return CALL_ERR_AUDIO_TONE_STOP_FAILED;
+        }
+        if (tone_ == nullptr) {
+            TELEPHONY_LOGE("tone_ is nullptr");
+            return TELEPHONY_ERR_LOCAL_PTR_NULL;
+        }
+        if (tone_->Stop() != TELEPHONY_SUCCESS) {
+            TELEPHONY_LOGE("stop calltone failed");
+            return CALL_ERR_AUDIO_TONE_STOP_FAILED;
+        }
+        tone_->ReleaseRenderer();
+        toneState_ = ToneState::STOPPED;
     }
-    if (toneState_ == ToneState::CALLENDED) {
-        TELEPHONY_LOGE("call ended tone is running");
-        return CALL_ERR_AUDIO_TONE_STOP_FAILED;
-    }
-    if (tone_ == nullptr) {
-        TELEPHONY_LOGE("tone_ is nullptr");
-        return TELEPHONY_ERR_LOCAL_PTR_NULL;
-    }
-    if (tone_->Stop() != TELEPHONY_SUCCESS) {
-        TELEPHONY_LOGE("stop calltone failed");
-        return CALL_ERR_AUDIO_TONE_STOP_FAILED;
-    }
-    tone_->ReleaseRenderer();
-    toneState_ = ToneState::STOPPED;
+    toneStateCv_.notify_one();
     TELEPHONY_LOGI("stop call tone success");
     return TELEPHONY_SUCCESS;
 }
 
 bool AudioControlManager::IsTonePlaying()
 {
-    std::lock_guard<std::recursive_mutex> lock(toneStateLock_);
+    std::lock_guard<ffrt::recursive_mutex> lock(toneStateLock_);
     return toneState_ == ToneState::TONEING;
 }
 

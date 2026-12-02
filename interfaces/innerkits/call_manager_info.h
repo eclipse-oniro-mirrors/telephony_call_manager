@@ -32,7 +32,7 @@ struct CellularCallInfo {
     /**
      * Indicates the call phone number.
      */
-    char phoneNum[kMaxNumberLen] = { 0 };
+    char phoneNum[kMaxNumberLen + 1] = { 0 };
     /**
      * Indicates the slot id.
      */
@@ -243,6 +243,16 @@ struct CallReportInfo {
      * - 2：vonr
      */
     int32_t imsDomain = 0;
+    /**
+     * Remote Bluetooth real mac address
+     */
+    std::string remoteBluetoothAddr = "";
+    /**
+     * Indicates the phone index.
+     * - 0：Primary phone
+     * - 1：Secondary phone
+     */
+    int32_t phoneIndex = 0;
 };
 
 /**
@@ -296,6 +306,10 @@ struct CallAttributeInfo {
      * Indicates the type of call, includs CS, IMS, OTT, OTHER. {@link CallType}
      */
     CallType callType = CallType::TYPE_ERR_CALL;
+    /**
+     * Indicates the satellite call type, includes tts, fxz.
+     */
+    int32_t satelliteCallType = 0;
     /**
      * Indicates the call index.
      */
@@ -430,6 +444,12 @@ struct CallAttributeInfo {
      * Whether the third-party app supports custom accessibility features for accessible calling.
      */
     bool isCustomAccessibility = false;
+    /**
+     * Indicates the phone index.
+     * - 0: Primary phone
+     * - 1: Secondary phone
+     */
+    int32_t phoneIndex = 0;
 };
 
 /**
@@ -460,6 +480,10 @@ struct CallRecordInfo {
      * Indicates the type of call, includs CS, IMS, OTT, OTHER. {@link CallType}
      */
     CallType callType = CallType::TYPE_ERR_CALL;
+    /**
+     * Indicates the satellite call type, includes tts, fxz.
+     */
+    int32_t satelliteCallType = 0;
     /**
      * Indicates the type of video state. {@link VideoStateType}
      */
@@ -550,6 +574,16 @@ struct CallRecordInfo {
      * Identifies the sim card index;
      */
     int32_t simIndex = 0;
+    /**
+     * Indicates the phone index.
+     * - 0：Primary phone
+     * - 1：Secondary phone
+     */
+    int32_t phoneIndex = 0;
+    /**
+     * Remote Bluetooth device name
+     */
+    std::string deviceName = "";
 
     CallRecordInfo() {}
 
@@ -569,6 +603,7 @@ struct CallRecordInfo {
         std::copy(std::begin(temp.numberLocation), std::end(temp.numberLocation),
             std::begin(numberLocation));
         callType = temp.callType;
+        satelliteCallType = temp.satelliteCallType;
         callBeginTime = temp.callBeginTime;
         callCreateTime = temp.callCreateTime;
         callEndTime = temp.callEndTime;
@@ -598,6 +633,8 @@ struct CallRecordInfo {
         newCallUseBox = temp.newCallUseBox;
         simType = temp.simType;
         simIndex = temp.simIndex;
+        phoneIndex = temp.phoneIndex;
+        deviceName = temp.deviceName;
         return *this;
     }
 };
@@ -707,6 +744,12 @@ struct CallDetailInfo {
      * - 2：vonr
      */
     int32_t imsDomain = 0;
+    /**
+     * Indicates the phone index.
+     * - 0：Primary phone
+     * - 1：Secondary phone
+     */
+    int32_t phoneIndex = 0;
 
     CallDetailInfo() {}
 
@@ -753,6 +796,7 @@ struct CallDetailInfo {
         rttState = temp.rttState;
         rttChannelId = temp.rttChannelId;
         imsDomain = temp.imsDomain;
+        phoneIndex = temp.phoneIndex;
         return *this;
     }
 };
@@ -935,6 +979,20 @@ enum class CallRestrictionMode {
 };
 
 /**
+ * @brief Indicates the type of call reject.
+ */
+enum class RejectType {
+    /**
+     * Indicates call reject is normal.
+     */
+    CALL_REJECT_NORMAL = 0,
+    /**
+     * Indicates call reject but add missed call log.
+     */
+    CALL_REJECT_MISSED_CALL,
+};
+
+/**
  * @brief Indicates the information of call restriction.
  */
 struct CallRestrictionInfo {
@@ -950,6 +1008,19 @@ struct CallRestrictionInfo {
      * Indicates the mode of call restriction.
      */
     CallRestrictionMode mode = CallRestrictionMode::RESTRICTION_MODE_DEACTIVATION;
+};
+
+struct TransferCallInfo {
+    std::string devMac = "";
+    uint32_t callId = 0;
+    CallDirection callDirect = CallDirection::CALL_DIRECTION_UNKNOW;
+    TelCallState callState = TelCallState::CALL_STATUS_UNKNOWN;
+    CallType callType = CallType::TYPE_BLUETOOTH;
+};
+
+struct TransferResultInfo {
+    std::string deviceShowName = "";
+    uint32_t secPolicy = 0;
 };
 } // namespace Telephony
 } // namespace OHOS

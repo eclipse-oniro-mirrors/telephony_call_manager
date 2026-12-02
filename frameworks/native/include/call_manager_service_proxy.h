@@ -88,6 +88,15 @@ public:
     int32_t MakeCall(std::string number) override;
 
     /**
+     * MakeDirectCall
+     *
+     * @brief Make a direct phone call
+     * @param number[in], call param.
+     * @return Returns 0 on success, others on failure.
+     */
+    int32_t MakeDirectCall(std::string number) override;
+
+    /**
      * MakeCallWithToken
      *
      * @brief Make a phone call with options, generate a token for the call
@@ -683,6 +692,14 @@ public:
     int32_t GetVoIPCallInfo(int32_t &callId, int32_t &state, std::string &phoneNumber) override;
 
     /**
+     * GetVoipCallState
+     *
+     * @brief Get the call state of the VoIP calls in the call object list
+     * @return Returns the call state on success, others on failure.
+     */
+    int32_t GetVoipCallState() override;
+
+    /**
      * GetProxyObjectPtr
      *
      * @brief get callManager proxy object ptr
@@ -690,6 +707,14 @@ public:
      * @return Returns nullptr on failure, others on success.
      */
     sptr<IRemoteObject> GetProxyObjectPtr(CallManagerProxyType proxyType) override;
+
+    /**
+     * SetRegMmiCodeCallbackState
+     *
+     * @brief set register mmi code callback state
+     * @return Returns 0 on success, others on failure.
+     */
+    int32_t SetRegMmiCodeCallbackState(bool isReg) override;
 
     /**
      * ReportAudioDeviceInfo
@@ -756,7 +781,8 @@ public:
      * @brief notify bluetooth register callstatus call back
      * @return Returns ICallStatusCallback.
      */
-    sptr<ICallStatusCallback> RegisterBluetoothCallManagerCallbackPtr(std::string &macAddress) override;
+    sptr<ICallStatusCallback> RegisterBluetoothCallManagerCallbackPtr(int32_t phoneIndex,
+        std::string &macAddress) override;
 
     /**
      * SendUssdResponse
@@ -859,6 +885,15 @@ public:
     int32_t RejectCall() override;
 
     /**
+     * RejectCall
+     *
+     * @brief Reject a phone call by reject type
+     * @param rejectType[in], the reject type
+     * @return Returns 0 on success, others on failure.
+     */
+    int32_t RejectCall(RejectType rejectType) override;
+
+    /**
      * HangUpCall
      *
      * @brief Hang up the phone by call manager
@@ -875,6 +910,12 @@ public:
      * @return Returns 0 on success, others on failure.
      */
     int32_t GetCallTransferInfo(const std::string number, CallTransferType type) override;
+
+#ifdef CALL_MANAGER_CALL_TRANSFER
+    int32_t RegisterTransferController(const sptr<ITransferControlCallback> callback) override;
+    int32_t UnRegisterTransferController() override;
+    int32_t NotifyTransferCallContact(const std::string &contactName) override;
+#endif
 
     /**
      * CheckCallRecordingPermission

@@ -464,8 +464,8 @@ HWTEST_F(ZeroBranch8Test, Telephony_CallSettingManager_001, TestSize.Level0)
     EXPECT_EQ(callSettingManager->SetCallRestrictionPassword(SIM1_SLOTID, fac, oldPassword, newPassword),
         TELEPHONY_ERR_LOCAL_PTR_NULL);
     CallTransferType type = CallTransferType::TRANSFER_TYPE_UNCONDITIONAL;
-    EXPECT_EQ(callSettingManager->GetCallTransferInfo(INVALID_SLOTID, type), CALL_ERR_INVALID_SLOT_ID);
-    EXPECT_EQ(callSettingManager->GetCallTransferInfo(SIM1_SLOTID, type), TELEPHONY_ERR_LOCAL_PTR_NULL);
+    EXPECT_EQ(callSettingManager->GetCallTransferInfo(INVALID_SLOTID, type, true), CALL_ERR_INVALID_SLOT_ID);
+    EXPECT_EQ(callSettingManager->GetCallTransferInfo(SIM1_SLOTID, type, true), TELEPHONY_ERR_LOCAL_PTR_NULL);
     CallTransferInfo callTransferInfo = {
         .transferNum = "",
         .settingType = CallTransferSettingType::CALL_TRANSFER_ENABLE,
@@ -571,6 +571,8 @@ HWTEST_F(ZeroBranch8Test, Telephony_CallManagerClient_001, Function | MediumTest
         TELEPHONY_ERR_UNINIT);
 #endif
     EXPECT_NE(callManagerClient->CancelCallUpgrade(callId), TELEPHONY_ERR_UNINIT);
+    bool boolValue = false;
+    EXPECT_NE(callManagerClient->SetRegMmiCodeCallbackState(boolValue), TELEPHONY_ERR_UNINIT);
     EXPECT_NE(callManagerClient->RequestCameraCapabilities(callId), TELEPHONY_ERR_UNINIT);
     std::string eventName = "abc";
     EXPECT_NE(callManagerClient->SendCallUiEvent(callId, eventName), TELEPHONY_ERR_UNINIT);
@@ -635,25 +637,6 @@ HWTEST_F(ZeroBranch8Test, Telephony_VoipCallConnection_001, Function | MediumTes
     voipCallConnection->ClearVoipCall();
     int32_t uid = 20020211;
     voipCallConnection->NotifyVoIPAudioStreamStart(uid);
-}
-
-HWTEST_F(ZeroBranch8Test, Telephony_CallSuperPrivacyControlManager_001, Function | MediumTest | Level1)
-{
-    int32_t callId = 0;
-    int32_t videoState = 0;
-    std::u16string phoneNumber = u"";
-    int32_t accountId = 1;
-    int32_t dialType = 0;
-    int32_t dialScene = 0;
-    int32_t callType = 0;
-    auto controlManager = DelayedSingleton<CallSuperPrivacyControlManager>::GetInstance();
-    controlManager->RestoreSuperPrivacyMode();
-    EXPECT_FALSE(controlManager->GetIsChangeSuperPrivacyMode());
-    controlManager->SetIsChangeSuperPrivacyMode(true);
-    controlManager->RestoreSuperPrivacyMode();
-    EXPECT_FALSE(controlManager->GetIsChangeSuperPrivacyMode());
-    controlManager->CloseAnswerSuperPrivacyMode(callId, videoState);
-    controlManager->CloseCallSuperPrivacyMode(phoneNumber, accountId, videoState, dialType, dialScene, callType);
 }
 } // namespace Telephony
 } // namespace OHOS

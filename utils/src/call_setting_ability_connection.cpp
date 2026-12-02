@@ -16,6 +16,8 @@
 #include "call_setting_ability_connection.h"
 
 #include "telephony_log_wrapper.h"
+#include "call_ability_report_proxy.h"
+#include "singleton.h"
 
 namespace OHOS {
 namespace Telephony {
@@ -28,6 +30,9 @@ void CallSettingAbilityConnection::OnAbilityConnectDone(const AppExecFwk::Elemen
     if (remoteObject == nullptr) {
         TELEPHONY_LOGE("remote object is nullptr");
         return;
+    }
+    if (abilityConnectDoneCallback_ != nullptr) {
+        abilityConnectDoneCallback_(true);
     }
     MessageParcel data;
     MessageParcel reply;
@@ -47,6 +52,9 @@ void CallSettingAbilityConnection::OnAbilityConnectDone(const AppExecFwk::Elemen
 void CallSettingAbilityConnection::OnAbilityDisconnectDone(const AppExecFwk::ElementName &element,
     int32_t resultCode)
 {
+    if (abilityConnectDoneCallback_ != nullptr) {
+        abilityConnectDoneCallback_(false);
+    }
     TELEPHONY_LOGI("OnAbilityDisconnectDone, resultCode = %{public}d", resultCode);
 }
 } // namespace Telephony
