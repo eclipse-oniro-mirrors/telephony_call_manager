@@ -19,11 +19,11 @@ import("../../../callmanager.gni")
 
 ##############################fuzztest##########################################
 CALL_MANAGER_PATH = "../../.."
-ohos_fuzztest("CallManagerServiceStubFourAutoFuzzTest") {
+ohos_fuzztest("CallManagerServiceStubAutoFuzzTest") {
   module_output_path = "call_manager/call_manager"
   module_out_path = module_output_path
   fuzz_config_file =
-      "${CALL_MANAGER_PATH}/test/fuzztest/callmanagerservicestubfour_auto_fuzzer"
+      "${CALL_MANAGER_PATH}/test/fuzztest/callmanagerservicestubauto_fuzzer"
 
   include_dirs = [
     "${CALL_MANAGER_PATH}/interfaces/innerkits",
@@ -45,7 +45,7 @@ ohos_fuzztest("CallManagerServiceStubFourAutoFuzzTest") {
   external_deps += call_manager_external_deps
 
   defines = [
-    "TELEPHONY_LOG_TAG = \"CallManagerServiceStubFourAutoFuzzTest\"",
+    "TELEPHONY_LOG_TAG = \"CallManagerServiceStubAutoFuzzTest\"",
     "LOG_DOMAIN = 0xD000F00",
   ]
   defines += call_manager_defines
@@ -59,7 +59,7 @@ ohos_fuzztest("CallManagerServiceStubFourAutoFuzzTest") {
 
   sources = [
     "${CALL_MANAGER_PATH}/test/fuzztest/common_fuzzer/addcalltoken_fuzzer.cpp",
-    "callmanagerservicestubfour_auto_fuzzer.cpp",
+    "callmanagerservicestubauto_fuzzer.cpp",
   ]
   sources += call_manager_sources
 }
@@ -70,7 +70,7 @@ group("fuzztest") {
   deps = []
   deps += [
     # deps file
-    ":CallManagerServiceStubFourAutoFuzzTest",
+    ":CallManagerServiceStubAutoFuzzTest",
   ]
 }
 ###############################################################################
