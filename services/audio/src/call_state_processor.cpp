@@ -39,39 +39,52 @@ void CallStateProcessor::AddCall(int32_t callId, TelCallState state)
     switch (state) {
         case TelCallState::CALL_STATUS_DIALING:
             if (dialingCalls_.count(callId) == EMPTY_VALUE) {
-                TELEPHONY_LOGI("add call , state : dialing");
+                TELEPHONY_LOGI("add call, callId: %{public}d, state: dialing", callId);
                 dialingCalls_.insert(callId);
             }
             break;
         case TelCallState::CALL_STATUS_ALERTING:
             if (alertingCalls_.count(callId) == EMPTY_VALUE) {
-                TELEPHONY_LOGI("add call , state : alerting");
+                TELEPHONY_LOGI("add call, callId: %{public}d, state: alerting", callId);
                 alertingCalls_.insert(callId);
             }
             break;
         case TelCallState::CALL_STATUS_WAITING:
         case TelCallState::CALL_STATUS_INCOMING:
             if (incomingCalls_.count(callId) == EMPTY_VALUE) {
-                TELEPHONY_LOGI("add call , state : incoming");
+                TELEPHONY_LOGI("add call, callId: %{public}d, state: incoming", callId);
                 incomingCalls_.insert(callId);
             }
             break;
         case TelCallState::CALL_STATUS_ACTIVE:
         case TelCallState::CALL_STATUS_ANSWERED:
             if (activeCalls_.count(callId) == EMPTY_VALUE) {
-                TELEPHONY_LOGI("add call , state : active");
+                TELEPHONY_LOGI("add call, callId: %{public}d, state: active", callId);
                 activeCalls_.insert(callId);
             }
             break;
         case TelCallState::CALL_STATUS_HOLDING:
             if (holdingCalls_.count(callId) == EMPTY_VALUE) {
-                TELEPHONY_LOGI("add call , state : holding");
+                TELEPHONY_LOGI("add call, callId: %{public}d, state: holding", callId);
                 holdingCalls_.insert(callId);
             }
+            break;
+        case TelCallState::CALL_STATUS_DISCONNECTED:
+            EraseCall(callId);
             break;
         default:
             break;
     }
+}
+
+void CallStateProcessor::EraseCall(int32_t callId)
+{
+    dialingCalls_.erase(callId);
+    alertingCalls_.erase(callId);
+    incomingCalls_.erase(callId);
+    activeCalls_.erase(callId);
+    holdingCalls_.erase(callId);
+    TELEPHONY_LOGI("erase call, callId:%{public}d is disconnected", callId);
 }
 
 void CallStateProcessor::DeleteCall(int32_t callId, TelCallState state)
@@ -80,32 +93,32 @@ void CallStateProcessor::DeleteCall(int32_t callId, TelCallState state)
     switch (state) {
         case TelCallState::CALL_STATUS_DIALING:
             if (dialingCalls_.count(callId) > EMPTY_VALUE) {
-                TELEPHONY_LOGI("erase call , state : dialing");
+                TELEPHONY_LOGI("erase call, callId: %{public}d, state: dialing", callId);
                 dialingCalls_.erase(callId);
             }
             break;
         case TelCallState::CALL_STATUS_ALERTING:
             if (alertingCalls_.count(callId) > EMPTY_VALUE) {
-                TELEPHONY_LOGI("erase call , state : alerting");
+                TELEPHONY_LOGI("erase call, callId: %{public}d, state: alerting", callId);
                 alertingCalls_.erase(callId);
             }
             break;
         case TelCallState::CALL_STATUS_WAITING:
         case TelCallState::CALL_STATUS_INCOMING:
             if (incomingCalls_.count(callId) > EMPTY_VALUE) {
-                TELEPHONY_LOGI("erase call , state : incoming");
+                TELEPHONY_LOGI("erase call, callId: %{public}d, state: incoming", callId);
                 incomingCalls_.erase(callId);
             }
             break;
         case TelCallState::CALL_STATUS_ACTIVE:
             if (activeCalls_.count(callId) > EMPTY_VALUE) {
-                TELEPHONY_LOGI("erase call , state : active");
+                TELEPHONY_LOGI("erase call, callId: %{public}d, state: active", callId);
                 activeCalls_.erase(callId);
             }
             break;
         case TelCallState::CALL_STATUS_HOLDING:
             if (holdingCalls_.count(callId) > EMPTY_VALUE) {
-                TELEPHONY_LOGI("erase call , state : holding");
+                TELEPHONY_LOGI("erase call, callId: %{public}d, state: holding", callId);
                 holdingCalls_.erase(callId);
             }
             break;
