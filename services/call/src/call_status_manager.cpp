@@ -1029,7 +1029,7 @@ int32_t CallStatusManager::ActiveHandle(const CallDetailInfo &info)
     std::string tmpStr(info.phoneNum);
     sptr<CallBase> call = GetOneCallObjectByIndexSlotIdAndCallType(info.index, info.accountId, info.callType,
         info.phoneIndex);
-    if (call == nullptr && IsDcCallConneceted()) {
+    if (call == nullptr && IsDcCallConnecetedBySinkRole()) {
         TELEPHONY_LOGW("need create new call.");
         CreateAndSaveNewCall(info, CallDirection::CALL_DIRECTION_UNKNOW);
         call = GetOneCallObjectByIndexSlotIdAndCallType(info.index, info.accountId, info.callType, info.phoneIndex);
@@ -1382,7 +1382,7 @@ int32_t CallStatusManager::HoldingHandle(const CallDetailInfo &info)
     std::string tmpStr(info.phoneNum);
     sptr<CallBase> call = GetOneCallObjectByIndexSlotIdAndCallType(info.index, info.accountId, info.callType,
         info.phoneIndex);
-    if (call == nullptr && IsDcCallConneceted()) {
+    if (call == nullptr && IsDcCallConnecetedBySinkRole()) {
         CreateAndSaveNewCall(info, CallDirection::CALL_DIRECTION_UNKNOW);
         call = GetOneCallObjectByIndexSlotIdAndCallType(info.index, info.accountId, info.callType, info.phoneIndex);
     }
@@ -1417,7 +1417,7 @@ int32_t CallStatusManager::AlertHandle(const CallDetailInfo &info)
     std::string tmpStr(info.phoneNum);
     sptr<CallBase> call = GetOneCallObjectByIndexSlotIdAndCallType(info.index, info.accountId, info.callType,
         info.phoneIndex);
-    if (call == nullptr && IsDcCallConneceted()) {
+    if (call == nullptr && IsDcCallConnecetedBySinkRole()) {
         TELEPHONY_LOGI("create new call.");
         CreateAndSaveNewCall(info, CallDirection::CALL_DIRECTION_OUT);
         call = GetOneCallObjectByIndexSlotIdAndCallType(info.index, info.accountId, info.callType, info.phoneIndex);
@@ -2573,6 +2573,18 @@ bool CallStatusManager::IsDcCallConneceted()
         return true;
     }
     return false;
+}
+
+bool CallStatusManager::IsDcCallConnecetedBySinkRole()
+{
+    bool isSinkRole = false;
+#ifdef SUPPORT_DSOFTBUS
+    auto distributedCommunication = DelayedSingleton<DistributedCommunicationManager>::GetInstance();
+    if (distributedCommunication != nullptr) {
+        isSinkRole = distributedCommunication->IsSinkRole();
+    }
+#endif
+    return isSinkRole && IsDcCallConneceted();
 }
 
 bool CallStatusManager::IsDistributeCallSourceStatus()
