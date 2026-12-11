@@ -44,6 +44,7 @@ bool CallObjectManager::needWaitHold_ = false;
 CellularCallInfo CallObjectManager::dialCallInfo_;
 constexpr int32_t CRS_TYPE = 2;
 constexpr const char *IN_CELLULAR_MODE = "0";
+constexpr const char *TEL_EMC_RESCUE_MODE_STATUS = "telephony.emc_rescue.state";
 constexpr uint64_t DISCONNECT_DELAY_TIME = 2000000;
 static constexpr const char *VIDEO_RING_PATH_FIX_TAIL = ".mp4";
 constexpr int32_t VIDEO_RING_PATH_FIX_TAIL_LENGTH = 4;
@@ -69,6 +70,7 @@ int32_t CallObjectManager::AddOneCallObject(sptr<CallBase> &call)
         }
     }
     ConnectAbilityIfNeed(call);
+    callObjectPtrList_.emplace_back(call);
     if (callObjectPtrList_.size() == ONE_CALL_EXIST) {
         DelayedSingleton<CallWiredHeadSet>::GetInstance()->Init();
         if (callObjectPtrList_.front()->GetTelCallState() == TelCallState::CALL_STATUS_DIALING) {
@@ -320,7 +322,7 @@ int32_t CallObjectManager::HasNewCall()
 int32_t CallObjectManager::IsNewCallAllowedCreate(bool &enabled)
 {
     enabled = true;
-    std::lock_guard<ffrt::mutex> lock(listMutex_);
+    std::unique_lock<ffrt::mutex> lock(listMutex_);
     std::list<sptr<CallBase>>::iterator it;
     for (it = callObjectPtrList_.begin(); it != callObjectPtrList_.end(); ++it) {
         if ((*it)->GetCallType() != CallType::TYPE_VOIP &&
@@ -333,6 +335,7 @@ int32_t CallObjectManager::IsNewCallAllowedCreate(bool &enabled)
             return TELEPHONY_ERR_SUCCESS;
         }
     }
+    lock.unlock();
     int32_t count = 0;
     int32_t callNum = 2;
 #ifdef NOT_SUPPORT_MULTICALL

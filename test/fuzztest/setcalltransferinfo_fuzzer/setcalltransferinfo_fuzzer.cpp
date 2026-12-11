@@ -22,6 +22,10 @@
 #include "call_manager_service_stub.h"
 #include "fuzzer/FuzzedDataProvider.h"
 
+#ifdef CLANG_COVERAGE
+extern "C" void __gcov_dump(void) __attribute__((weak));
+#endif
+
 using namespace OHOS::Telephony;
 namespace OHOS {
 constexpr int32_t SLOT_NUM = 2;
@@ -30,7 +34,13 @@ constexpr int32_t FEATURE_TYPE_NUM = 3;
 
 void DestoryServiceInstance()
 {
-    DelayedSingleton<CallManagerService>::GetInstance();
+#ifdef CLANG_COVERAGE
+    if (__gcov_dump != nullptr) {
+        __gcov_dump();
+    }
+    fflush(nullptr);
+    _exit(0);
+#endif
 }
 
 void IsImsSwitchEnabled(FuzzedDataProvider &provider)

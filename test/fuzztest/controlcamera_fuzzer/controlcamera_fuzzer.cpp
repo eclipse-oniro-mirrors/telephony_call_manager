@@ -23,11 +23,21 @@
 #include "surface_utils.h"
 #include "fuzzer/FuzzedDataProvider.h"
 
+#ifdef CLANG_COVERAGE
+extern "C" void __gcov_dump(void) __attribute__((weak));
+#endif
+
 using namespace OHOS::Telephony;
 namespace OHOS {
 void DestoryServiceInstance()
 {
-    DelayedSingleton<CallManagerService>::GetInstance();
+#ifdef CLANG_COVERAGE
+    if (__gcov_dump != nullptr) {
+        __gcov_dump();
+    }
+    fflush(nullptr);
+    _exit(0);
+#endif
 }
 
 int32_t ControlCamera(FuzzedDataProvider& provider)
