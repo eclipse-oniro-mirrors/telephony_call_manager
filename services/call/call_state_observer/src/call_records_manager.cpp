@@ -130,7 +130,7 @@ void CallRecordsManager::CallStateUpdated(
         OHOS::system::GetParameter(TEL_EMC_RESCUE_MODE_STATUS, IN_CELLULAR_MODE);
     if (emcRescueMode != IN_CELLULAR_MODE) {
         TELEPHONY_LOGI("Emergency rescue call should not save cellular call records");
-        reutrn;
+        return;
     }
     CallAttributeInfo info;
     if (nextState != TelCallState::CALL_STATUS_DISCONNECTED) {

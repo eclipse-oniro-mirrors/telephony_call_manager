@@ -685,7 +685,7 @@ HWTEST_F(ZeroBranch5Test, Telephony_CallAbilityReportProxy_005, TestSize.Level0)
 {
     std::shared_ptr<CallAbilityReportProxy> callAbilityReportProxy = std::make_shared<CallAbilityReportProxy>();
     DialParaInfo dialParaInfo;
-    sptr<callBase> callObjectPtr = new CSCall(dialParaInfo);
+    sptr<CallBase> callObjectPtr = new CSCall(dialParaInfo);
     std::string tempStatus = std::to_string(1);
     SetParameter(TEL_EMC_RESCUE_MODE_STATUS, tempStatus.c_str());
     callAbilityReportProxy->CallStateUpdated(

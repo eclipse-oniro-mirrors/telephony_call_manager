@@ -48,7 +48,6 @@ namespace OHOS {
 namespace Telephony {
 constexpr const char *NEW_EMC_RESCUE_CALL_EVENT = "usual.event.EMC_RESCUE_RECEIVE_CALL";
 constexpr const char *IN_CELLULAR_MODE = "0";
-const std::string IN_CELLULAR_MODE = "0";
 
 CallAbilityReportProxy::CallAbilityReportProxy()
 {

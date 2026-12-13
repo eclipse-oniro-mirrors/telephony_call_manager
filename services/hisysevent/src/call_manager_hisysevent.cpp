@@ -108,7 +108,7 @@ void CallManagerHisysevent::WriteIncomingNumIdentityBehaviorEvent(const int32_t 
 
 void CallManagerHisysevent::WriteEmcRescueStateBehaviorEvent(EmcRescueStateCode state, int32_t data)
 {
-    HiWriteBehaviorEvent(EMC_RESCUE_STATE_INFO_EVENT, STATE_KEY, static_cast<int32_t>(state), DATASTATE, data);
+    HiWriteBehaviorEvent(EMC_RESCUE_STATE_INFO_EVENT, STATE_KEY, static_cast<int32_t>(state), DATASTATE_KEY, data);
 }
 
 void CallManagerHisysevent::WriteIncomingCallFaultEvent(const int32_t slotId, const int32_t callType,
