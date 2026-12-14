@@ -1660,6 +1660,10 @@ void NapiCallAbilityCallback::ReportSupplementInfo(AppExecFwk::PacMap &resultInf
     napi_create_object(env, &callbackValue);
     NapiCallManagerUtils::SetPropertyInt32(env, callbackValue, "status", resultInfo.GetIntValue("status"));
     NapiCallManagerUtils::SetPropertyStringUtf8(env, callbackValue, "number", resultInfo.GetStringValue("number"));
+    NapiCallManagerUtils::SetPropertyInt32(env, callbackValue, "startHour", resultInfo.GetIntValue("startHour"));
+    NapiCallManagerUtils::SetPropertyInt32(env, callbackValue, "startMinute", resultInfo.GetIntValue("startMinute"));
+    NapiCallManagerUtils::SetPropertyInt32(env, callbackValue, "endHour", resultInfo.GetIntValue("endHour"));
+    NapiCallManagerUtils::SetPropertyInt32(env, callbackValue, "endMinute", resultInfo.GetIntValue("endMinute"));
     int32_t result = resultInfo.GetIntValue("result");
     if (supplementInfo.callbackRef != nullptr) {
         napi_value callbackValues[ARRAY_INDEX_THIRD] = { 0 };

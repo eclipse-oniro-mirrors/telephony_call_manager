@@ -168,6 +168,11 @@ void CallAbilityCallbackProxy::PackDataParcel(
             dataParcel.WriteString(resultInfo.GetStringValue("number"));
             dataParcel.WriteInt32(resultInfo.GetIntValue("type"));
             dataParcel.WriteInt32(resultInfo.GetIntValue("reason"));
+            dataParcel.WriteInt32(resultInfo.GetIntValue("time"));
+            dataParcel.WriteInt32(resultInfo.GetIntValue("startHour"));
+            dataParcel.WriteInt32(resultInfo.GetIntValue("startMinute"));
+            dataParcel.WriteInt32(resultInfo.GetIntValue("endHour"));
+            dataParcel.WriteInt32(resultInfo.GetIntValue("endMinute"));
             break;
         case CallResultReportId::GET_CALL_CLIP_ID:
             dataParcel.WriteInt32(resultInfo.GetIntValue("action"));

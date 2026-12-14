@@ -183,6 +183,10 @@ int32_t CallAbilityCallbackStub::OnUpdateAysncResults(MessageParcel &data, Messa
             resultInfo.PutIntValue("type", data.ReadInt32());
             resultInfo.PutIntValue("reason", data.ReadInt32());
             resultInfo.PutIntValue("time", data.ReadInt32());
+            resultInfo.PutIntValue("startHour", data.ReadInt32());
+            resultInfo.PutIntValue("startMinute", data.ReadInt32());
+            resultInfo.PutIntValue("endHour", data.ReadInt32());
+            resultInfo.PutIntValue("endMinute", data.ReadInt32());
             break;
         }
         case CallResultReportId::GET_CALL_CLIP_ID:
