@@ -24,6 +24,7 @@
 #include "securec.h"
 #include "call_earthquake_alarm_subscriber.h"
 #include <regex>
+#include "telephony_types.h"
 #include "telephony_cust_wrapper.h"
 #include "settings_datashare_helper.h"
 #include "call_manager_utils.h"

@@ -21,6 +21,7 @@
 #include "call_number_utils.h"
 #include "core_service_client.h"
 #include "ims_conference.h"
+#include "telephony_types.h"
 #include "telephony_log_wrapper.h"
 #include "call_control_manager.h"
 #include "call_superprivacy_control_manager.h"

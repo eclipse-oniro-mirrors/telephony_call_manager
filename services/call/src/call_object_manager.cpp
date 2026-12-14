@@ -24,6 +24,8 @@
 #include "ims_conference.h"
 #include "report_call_info_handler.h"
 #include "telephony_log_wrapper.h"
+#include "telephony_types.h"
+#include "parameters.h"
 #include "voip_call.h"
 #include "fold_status_manager.h"
 #include "bluetooth_call.h"
@@ -44,7 +46,6 @@ bool CallObjectManager::needWaitHold_ = false;
 CellularCallInfo CallObjectManager::dialCallInfo_;
 constexpr int32_t CRS_TYPE = 2;
 constexpr const char *IN_CELLULAR_MODE = "0";
-constexpr const char *TEL_EMC_RESCUE_MODE_STATUS = "telephony.emc_rescue.state";
 constexpr uint64_t DISCONNECT_DELAY_TIME = 2000000;
 static constexpr const char *VIDEO_RING_PATH_FIX_TAIL = ".mp4";
 constexpr int32_t VIDEO_RING_PATH_FIX_TAIL_LENGTH = 4;

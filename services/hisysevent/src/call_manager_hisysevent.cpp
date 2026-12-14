@@ -19,7 +19,7 @@
 #include "bundle_mgr_interface.h"
 #include "bundle_mgr_proxy.h"
 #include "iservice_registry.h"
-
+#include "telephony_types.h"
 #include "call_control_manager.h"
 #include "call_manager_errors.h"
 #include "telephony_errors.h"

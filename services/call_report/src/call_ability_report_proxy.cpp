@@ -33,6 +33,8 @@
 #include "common_event_manager.h"
 #include "telephony_permission.h"
 #include "call_object_manager.h"
+#include "telephony_types.h"
+#include "parameters.h"
 #include "want.h"
 #include "common_event.h"
 #include "common_event_manager.h"
