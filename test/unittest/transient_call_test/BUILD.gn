@@ -56,6 +56,8 @@ ohos_unittest("tel_transient_call_gtest") {
   defines = [
     "TELEPHONY_LOG_TAG = \"CallManagerTransientTest\"",
     "LOG_DOMAIN = 0xD000F00",
+    "private=public",
+    "protected=public",
   ]
   defines += call_manager_defines
   # 该用例仅覆盖 NOT_SUPPORT_MULTICALL 分支，产品未开启该特性时显式打开以保证用例可执行
