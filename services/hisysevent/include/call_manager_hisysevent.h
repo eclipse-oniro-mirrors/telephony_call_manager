@@ -49,7 +49,7 @@ enum class IncomingCallType {
     IMS_VOICE_INCOMING = 0,
     IMS_VIDEO_INCOMING,
     CS_VOICE_INCOMING,
-    EMC_RESUCE_INCOMING,
+    EMC_RESCUE_INCOMING,
 };
 
 class CallManagerHisysevent : public TelephonyHiSysEvent {
@@ -58,6 +58,7 @@ public:
     static void WriteIncomingCallBehaviorEvent(const int32_t slotId, int32_t callType, int32_t callMode);
     static void WriteIncomingNumIdentityBehaviorEvent(const int32_t markType, const bool isBlock,
         const int32_t blockReason);
+    static void WriteEmcRescueStateBehaviorEvent(EmcRescueStateCode state, int32_t data);
     static void WriteIncomingCallFaultEvent(const int32_t slotId, const int32_t callType, const int32_t videoState,
         const int32_t errCode, const std::string &desc);
     static void WriteDialCallFaultEvent(const int32_t slotId, const int32_t callType, const int32_t videoState,

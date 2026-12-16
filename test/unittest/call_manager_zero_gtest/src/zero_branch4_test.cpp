@@ -86,6 +86,7 @@ const int32_t SIM1_SLOTID = 0;
 const int32_t INVALID_MODE = 0;
 const int32_t STEP_1 = 1;
 constexpr const char *TEST_STR = "123";
+constexpr const char *IN_EMC_RESCUE_MODE = "1";
 } // namespace
 
 class DemoHandler : public AppExecFwk::EventHandler {
@@ -941,6 +942,8 @@ HWTEST_F(ZeroBranch3Test, Telephony_CallManagerHisysevent_003, TestSize.Level0)
     callManagerHisysevent->WriteVoipCallStatisticalEvent(call1->GetCallID(), "statisticalField");
     std::string bundleName = voipCall->GetVoipBundleName();
     callManagerHisysevent->GetAppIndexByBundleName(bundleName, voipCall->GetVoipUid(), appIndex);
+    OHOS::system::SetParameter(TEL_EMC_RESCUE_MODE_STATUS, IN_EMC_RESCUE_MODE);
+    callManagerHisysevent->WriteIncomingCallBehaviorEvent(0, 0, 0);
     EXPECT_NE(appIndex, -1);
 }
 /**

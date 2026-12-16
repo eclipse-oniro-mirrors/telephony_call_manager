@@ -677,6 +677,46 @@ HWTEST_F(ZeroBranch5Test, Telephony_CallAbilityReportProxy_004, TestSize.Level0)
 }
 
 /**
+ * @tc.number   Telephony_CallAbilityReportProxy_005
+ * @tc.name     test emc rescue branch
+ * @tc.desc     Function test
+ */
+HWTEST_F(ZeroBranch5Test, Telephony_CallAbilityReportProxy_005, TestSize.Level0)
+{
+    std::shared_ptr<CallAbilityReportProxy> callAbilityReportProxy = std::make_shared<CallAbilityReportProxy>();
+    DialParaInfo dialParaInfo;
+    sptr<CallBase> callObjectPtr = new CSCall(dialParaInfo);
+    std::string tempStatus = std::to_string(1);
+    SetParameter(TEL_EMC_RESCUE_MODE_STATUS, tempStatus.c_str());
+    callAbilityReportProxy->CallStateUpdated(
+        callObjectPtr, TelCallState::CALL_STATUS_INCOMING, TelCallState::CALL_STATUS_ANSWERED);
+
+    tempStatus = std::to_string(0);
+    SetParameter(TEL_EMC_RESCUE_MODE_STATUS, tempStatus.c_str());
+    callAbilityReportProxy->CallStateUpdated(
+        callObjectPtr, TelCallState::CALL_STATUS_INCOMING, TelCallState::CALL_STATUS_INCOMING);
+}
+
+/**
+ * @tc.number   Telephony_CallAbilityReportProxy_007
+ * @tc.name     test report call state info in emc mode
+ * @tc.desc     Function test
+ */
+HWTEST_F(ZeroBranch5Test, Telephony_CallAbilityReportProxy_007, TestSize.Level0)
+{
+    std::shared_ptr<CallAbilityReportProxy> callAbilityReportProxy = std::make_shared<CallAbilityReportProxy>();
+    DialParaInfo dialParaInfo;
+    std::string pidName = "123";
+    CallAttributeInfo callAttributeInfo;
+    std::string tempStatus = std::to_string(1);
+    SetParameter(TEL_EMC_RESCUE_MODE_STATUS, tempStatus.c_str());
+    int32_t res = callAbilityReportProxy->ReportCallStateInfo(callAttributeInfo, pidName);
+    EXPECT_NE(res, TELEPHONY_ERROR);
+    tempStatus = std::to_string(0);
+    SetParameter(TEL_EMC_RESCUE_MODE_STATUS, tempStatus.c_str());
+}
+
+/**
  * @tc.number   Telephony_CallAbilityReportProxy_006
  * @tc.name     test update bt call slotId
  * @tc.desc     Function test

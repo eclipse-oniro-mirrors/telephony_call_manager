@@ -74,6 +74,7 @@ constexpr int32_t INIT_INDEX = 0;
 constexpr int32_t PRESENTATION_RESTRICTED = 3;
 constexpr int32_t MAIN_USER_SPACE = 100;
 constexpr int32_t PERCENT_SCALE = 100;
+constexpr const char *IN_CELLULAR_MODE = "0";
 const std::string ADVSECMODE_STATE = "ohos.boot.advsecmode.state";
 const std::string ANTIFRAUD_FEATURE = "const.telephony.antifraud.supported";
 const std::string PRIMARY_CONTACT = "primary_contact";
@@ -2221,10 +2222,11 @@ bool CallStatusManager::ShouldRejectIncomingCall(sptr<CallBase> &call)
 
 bool CallStatusManager::ShouldBlockIncomingCall(const sptr<CallBase> &call, const CallDetailInfo &info)
 {
+    std::string emcRescueMode = OHOS::system::GetParameter(TEL_EMC_RESCUE_MODE_STATUS, IN_CELLULAR_MODE);
     bool isEcc = false;
     DelayedSingleton<CellularCallConnection>::GetInstance()->IsEmergencyPhoneNumber(
         info.phoneNum, info.accountId, isEcc);
-    if (isEcc) {
+    if (isEcc || emcRescueMode != IN_CELLULAR_MODE) {
         TELEPHONY_LOGW("incoming phoneNumber is ecc.");
         return false;
     }
