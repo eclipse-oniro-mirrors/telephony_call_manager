@@ -18,6 +18,7 @@
 #include "call_manager_errors.h"
 #include "call_object_manager.h"
 #include "telephony_log_wrapper.h"
+#include "call_manager_hisysevent.h"
 
 namespace OHOS {
 namespace Telephony {
@@ -64,6 +65,7 @@ int32_t BluetoothCall::AnswerCall(int32_t videoState, bool isRTT)
     }
     Bluetooth::BluetoothRemoteDevice device(macAddress_);
     profile->AcceptIncomingCall(device, 0);
+     CallManagerHisysevent::ReportBtCallChrEvent(NOTIFY_BT_ANSWER_MSG_TYPE, phoneIndex_);
     return TELEPHONY_SUCCESS;
 }
 
@@ -80,6 +82,7 @@ int32_t BluetoothCall::RejectCall()
     }
     Bluetooth::BluetoothRemoteDevice device(macAddress_);
     profile->RejectIncomingCall(device);
+    CallManagerHisysevent::ReportBtCallChrEvent(NOTIFY_BT_REJECT_MSG_TYPE, phoneIndex_);
     int32_t ret = RejectCallBase();
     return ret;
 }
