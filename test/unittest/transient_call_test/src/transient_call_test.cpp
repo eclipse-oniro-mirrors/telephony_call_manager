@@ -20,8 +20,8 @@
 #include <string>
 #include <vector>
 
-#define PRIVATE public
-#define PROTECTED public
+#define private public
+#define protected public
 
 #include "gtest/gtest.h"
 
