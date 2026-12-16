@@ -65,7 +65,7 @@ int32_t BluetoothCall::AnswerCall(int32_t videoState, bool isRTT)
     }
     Bluetooth::BluetoothRemoteDevice device(macAddress_);
     profile->AcceptIncomingCall(device, 0);
-     CallManagerHisysevent::ReportBtCallChrEvent(NOTIFY_BT_ANSWER_MSG_TYPE, phoneIndex_);
+    CallManagerHisysevent::ReportBtCallChrEvent(NOTIFY_BT_ANSWER_MSG_TYPE, phoneIndex_);
     return TELEPHONY_SUCCESS;
 }
 
