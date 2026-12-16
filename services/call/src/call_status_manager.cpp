@@ -339,7 +339,7 @@ void CallStatusManager::ScheduleTransientPendingIncomingReplay()
             sharedThis->transientReplayScheduled_ = false;
         }
         sharedThis->ReplayTransientPendingIncomingCalls();
-    }, {}, {}, ffrt::task_attr().delay(TRANSIENT_REPLAY_DELAY_US));
+        }, {}, {}, ffrt::task_attr().delay(TRANSIENT_REPLAY_DELAY_US));
 }
 
 void CallStatusManager::TryReplayTransientPendingIncomingCalls(const CallDetailInfo &info)
