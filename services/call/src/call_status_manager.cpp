@@ -159,13 +159,11 @@ int32_t CallStatusManager::HandleCallReportInfo(const CallDetailInfo &info)
         HandleBluetoothCallReportInfo(info);
     }
     ret = HandleCallReportState(info);
-    TELEPHONY_LOGI("Entry CallStatusManager HandleCallReportInfo");
     HandleDsdaInfo(info.accountId);
     DelayedSingleton<BluetoothCallService>::GetInstance()->GetCallState();
 #ifdef NOT_SUPPORT_MULTICALL
     TryReplayTransientPendingIncomingCalls(info);
 #endif
-    TELEPHONY_LOGI("End CallStatusManager HandleCallReportInfo");
     return ret;
 }
 
