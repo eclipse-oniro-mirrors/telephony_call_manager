@@ -72,7 +72,7 @@ public:
     int32_t CanDialMulityCall(AppExecFwk::PacMap &extras, bool isEcc);
     int32_t IsValidCallType(CallType callType);
     int32_t IsVoiceCallValid(VideoStateType videoState);
-    int32_t HasNormalCall(bool isEcc, int32_t slotId, CallType callType);
+    int32_t CheckNormalDialPolicy(bool isEcc, int32_t slotId, CallType callType);
     int32_t GetAirplaneMode(bool &isAirplaneModeOn);
     int32_t SuperPrivacyMode(std::u16string &number, AppExecFwk::PacMap &extras, bool isEcc);
     int32_t SetEdmPolicy(bool isDialingTrustlist, const std::vector<std::string> &dialingList,
