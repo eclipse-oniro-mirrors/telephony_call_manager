@@ -1092,7 +1092,7 @@ HWTEST_F(ZeroBranch2Test, Telephony_CallPolicy_006, Function | MediumTest | Leve
     bool isEcc = false;
     int32_t slotId = 0;
     std::string number = "111111";
-    callPolicy.HasNormalCall(isEcc, slotId, CallType::TYPE_IMS);
+    callPolicy.CheckNormalDialPolicy(isEcc, slotId, CallType::TYPE_IMS);
     bool isAirplaneModeOn = false;
     callPolicy.GetAirplaneMode(isAirplaneModeOn);
     ASSERT_EQ(isAirplaneModeOn, false);
@@ -1120,7 +1120,7 @@ HWTEST_F(ZeroBranch2Test, Telephony_CallPolicy_007, Function | MediumTest | Leve
     
     std::string emcRescueMode = std::to_string(EMC_RESCUE_MODE);
     SetParameter(TEL_EMC_RESCUE_MODE_STATUS, emcRescueMode.c_str());
-    int32_t res = callPolicy.HasNormalCall(isEcc, slotId, CallType::TYPE_IMS);
+    int32_t res = callPolicy.CheckNormalDialPolicy(isEcc, slotId, CallType::TYPE_IMS);
     ASSERT_NE(res, TELEPHONY_SUCCESS);
     std::string cellularMode = std::to_string(CELLULAR_MODE);
     SetParameter(TEL_EMC_RESCUE_MODE_STATUS, cellularMode.c_str());
