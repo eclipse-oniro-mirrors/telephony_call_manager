@@ -166,6 +166,11 @@ public:
     MOCK_METHOD(int32_t, GetAllSimAccountInfoList, (std::vector<IccAccountInfo> & iccAccountInfoList), (override));
     MOCK_METHOD(int32_t, SendApduData, (int32_t slotId, const std::u16string &aid, const EsimApduData &apduData,
         ResponseEsimResult &responseResult), (override));
+    MOCK_METHOD(int32_t, StartEmcRescueService, (int64_t ueId), (override));
+    MOCK_METHOD(int32_t, StopEmcRescueService, (int64_t ueId), (override));
+    MOCK_METHOD(int32_t, RegisterEmcRescueNetInfoCallback,
+        (int32_t type, const sptr<EmcRescueNetInfoCallback> &callback), (override));
+    MOCK_METHOD(int32_t, UnRegisterEmcRescueNetInfoCallback, (int32_t type), (override));
     MOCK_METHOD(int32_t, GetRealSimCount, (), (override));
     MOCK_METHOD(int32_t, GetManualNetworkScanState, (int32_t slotId, const sptr<INetworkSearchCallback> &callback),
         (override));
@@ -180,6 +185,7 @@ public:
         const sptr<IRawParcelCallback> &rawCallback), (override));
     MOCK_METHOD(int32_t, StopHiddenCameraDetection, (const sptr<IRawParcelCallback> &rawCallback), (override));
     MOCK_METHOD(int32_t, KeepHiddenCameraDetection, (const sptr<IRawParcelCallback> &rawCallback), (override));
+    MOCK_METHOD(int32_t, GetSlotIdBySimLabel, (SimLabel simLabel), (override));
 };
 } // namespace Telephony
 } // namespace OHOS

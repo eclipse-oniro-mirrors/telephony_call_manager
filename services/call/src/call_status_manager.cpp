@@ -74,6 +74,7 @@ constexpr int32_t INIT_INDEX = 0;
 constexpr int32_t PRESENTATION_RESTRICTED = 3;
 constexpr int32_t MAIN_USER_SPACE = 100;
 constexpr int32_t PERCENT_SCALE = 100;
+constexpr const char *IN_CELLULAR_MODE = "0";
 const std::string ADVSECMODE_STATE = "ohos.boot.advsecmode.state";
 const std::string ANTIFRAUD_FEATURE = "const.telephony.antifraud.supported";
 const std::string PRIMARY_CONTACT = "primary_contact";
@@ -1029,7 +1030,7 @@ int32_t CallStatusManager::ActiveHandle(const CallDetailInfo &info)
     std::string tmpStr(info.phoneNum);
     sptr<CallBase> call = GetOneCallObjectByIndexSlotIdAndCallType(info.index, info.accountId, info.callType,
         info.phoneIndex);
-    if (call == nullptr && IsDcCallConneceted()) {
+    if (call == nullptr && IsDcCallConnecetedBySinkRole()) {
         TELEPHONY_LOGW("need create new call.");
         CreateAndSaveNewCall(info, CallDirection::CALL_DIRECTION_UNKNOW);
         call = GetOneCallObjectByIndexSlotIdAndCallType(info.index, info.accountId, info.callType, info.phoneIndex);
@@ -1382,7 +1383,7 @@ int32_t CallStatusManager::HoldingHandle(const CallDetailInfo &info)
     std::string tmpStr(info.phoneNum);
     sptr<CallBase> call = GetOneCallObjectByIndexSlotIdAndCallType(info.index, info.accountId, info.callType,
         info.phoneIndex);
-    if (call == nullptr && IsDcCallConneceted()) {
+    if (call == nullptr && IsDcCallConnecetedBySinkRole()) {
         CreateAndSaveNewCall(info, CallDirection::CALL_DIRECTION_UNKNOW);
         call = GetOneCallObjectByIndexSlotIdAndCallType(info.index, info.accountId, info.callType, info.phoneIndex);
     }
@@ -1417,7 +1418,7 @@ int32_t CallStatusManager::AlertHandle(const CallDetailInfo &info)
     std::string tmpStr(info.phoneNum);
     sptr<CallBase> call = GetOneCallObjectByIndexSlotIdAndCallType(info.index, info.accountId, info.callType,
         info.phoneIndex);
-    if (call == nullptr && IsDcCallConneceted()) {
+    if (call == nullptr && IsDcCallConnecetedBySinkRole()) {
         TELEPHONY_LOGI("create new call.");
         CreateAndSaveNewCall(info, CallDirection::CALL_DIRECTION_OUT);
         call = GetOneCallObjectByIndexSlotIdAndCallType(info.index, info.accountId, info.callType, info.phoneIndex);
@@ -2221,10 +2222,11 @@ bool CallStatusManager::ShouldRejectIncomingCall(sptr<CallBase> &call)
 
 bool CallStatusManager::ShouldBlockIncomingCall(const sptr<CallBase> &call, const CallDetailInfo &info)
 {
+    std::string emcRescueMode = OHOS::system::GetParameter(TEL_EMC_RESCUE_MODE_STATUS, IN_CELLULAR_MODE);
     bool isEcc = false;
     DelayedSingleton<CellularCallConnection>::GetInstance()->IsEmergencyPhoneNumber(
         info.phoneNum, info.accountId, isEcc);
-    if (isEcc) {
+    if (isEcc || emcRescueMode != IN_CELLULAR_MODE) {
         TELEPHONY_LOGW("incoming phoneNumber is ecc.");
         return false;
     }
@@ -2399,6 +2401,9 @@ void CallStatusManager::PackParaInfo(
     paraInfo.extraParams.SetParam("name", AAFwk::String::Box(namePresentation == 0 ? info.name : ""));
     paraInfo.phoneOrWatch = info.phoneOrWatch;
     paraInfo.newCallUseBox = info.newCallUseBox;
+    if (info.callType == CallType::TYPE_VOIP && dir == CallDirection::CALL_DIRECTION_IN) {
+        paraInfo.voipCallInfo = info.voipCallInfo;
+    }
     paraInfo.phoneIndex = info.phoneIndex;
 }
 
@@ -2573,6 +2578,18 @@ bool CallStatusManager::IsDcCallConneceted()
         return true;
     }
     return false;
+}
+
+bool CallStatusManager::IsDcCallConnecetedBySinkRole()
+{
+    bool isSinkRole = false;
+#ifdef SUPPORT_DSOFTBUS
+    auto distributedCommunication = DelayedSingleton<DistributedCommunicationManager>::GetInstance();
+    if (distributedCommunication != nullptr) {
+        isSinkRole = distributedCommunication->IsSinkRole();
+    }
+#endif
+    return isSinkRole && IsDcCallConneceted();
 }
 
 bool CallStatusManager::IsDistributeCallSourceStatus()

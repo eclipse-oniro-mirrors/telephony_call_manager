@@ -41,6 +41,7 @@ public:
     int32_t GetAudioForegroundLiveCall();
 
 private:
+    void EraseCall(int32_t callId);
     std::set<int32_t> activeCalls_;
     std::set<int32_t> holdingCalls_;
     std::set<int32_t> alertingCalls_;

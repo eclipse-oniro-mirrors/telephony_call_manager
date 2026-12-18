@@ -63,6 +63,9 @@ void CallStatusCallback::FillVoipCallInfo(const CallReportInfo &info, CallDetail
 
 int32_t CallStatusCallback::UpdateCallReportInfo(const CallReportInfo &info)
 {
+    if (info.state == TelCallState::CALL_STATUS_INCOMING && info.callType == CallType::TYPE_BLUETOOTH) {
+        CallManagerHisysevent::ReportBtCallChrEvent(NOTIFY_BT_MT_INCOMING_MSG_TYPE, info.phoneIndex);
+    }
     CallDetailInfo detailInfo;
     if (info.callType == CallType::TYPE_VOIP) {
         FillVoipCallInfo(info, detailInfo);

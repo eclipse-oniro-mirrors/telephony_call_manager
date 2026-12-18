@@ -66,6 +66,7 @@ public:
 private:
     int32_t ReportCallEvent(const CallEventInfo &info);
     void UpdateBtCallSlotId(CallAttributeInfo &newInfo);
+    void PublicEmcRescueCallStateCommonEvent(CallAttributeInfo &info);
     void TryReportCallStateChange(const CallAttributeInfo &info);
 
 private:

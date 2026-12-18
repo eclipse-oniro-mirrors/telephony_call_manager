@@ -21,6 +21,7 @@
 #include "call_number_utils.h"
 #include "core_service_client.h"
 #include "ims_conference.h"
+#include "telephony_types.h"
 #include "telephony_log_wrapper.h"
 #include "call_control_manager.h"
 #include "call_superprivacy_control_manager.h"
@@ -32,6 +33,8 @@
 
 namespace OHOS {
 namespace Telephony {
+constexpr const char *IN_CELLULAR_MODE = "0";
+
 CallPolicy::CallPolicy() : edmCallPolicy_(std::make_shared<EdmCallPolicy>()) {}
 
 CallPolicy::~CallPolicy() {}
@@ -164,15 +167,15 @@ int32_t CallPolicy::SuperPrivacyMode(std::u16string &number, AppExecFwk::PacMap 
     CallType callType = (CallType)extras.GetIntValue("callType");
     int32_t slotId = extras.GetIntValue("accountId");
     if (isEcc) {
-        return HasNormalCall(isEcc, slotId, callType);
+        return CheckNormalDialPolicy(isEcc, slotId, callType);
     }
     DialScene dialScene = (DialScene)extras.GetIntValue("dialScene");
     if (dialScene == DialScene::CALL_EMERGENCY) {
-        return HasNormalCall(isEcc, slotId, callType);
+        return CheckNormalDialPolicy(isEcc, slotId, callType);
     }
     auto callSuperPrivacyControlManager = DelayedSingleton<CallSuperPrivacyControlManager>::GetInstance();
     if (callSuperPrivacyControlManager == nullptr) {
-        return HasNormalCall(isEcc, slotId, callType);
+        return CheckNormalDialPolicy(isEcc, slotId, callType);
     }
     bool canCallWithPrivacyPolicy = callSuperPrivacyControlManager->CanCallWithSuperPrivacyPolicy();
     if (!canCallWithPrivacyPolicy) {
@@ -184,11 +187,16 @@ int32_t CallPolicy::SuperPrivacyMode(std::u16string &number, AppExecFwk::PacMap 
             number, accountId, videoState, dialType, dialScene, spCallType, true);
         return CALL_ERR_DIAL_FAILED;
     }
-    return HasNormalCall(isEcc, slotId, callType);
+    return CheckNormalDialPolicy(isEcc, slotId, callType);
 }
 
-int32_t CallPolicy::HasNormalCall(bool isEcc, int32_t slotId, CallType callType)
+int32_t CallPolicy::CheckNormalDialPolicy(bool isEcc, int32_t slotId, CallType callType)
 {
+    std::string emcRescueMode = OHOS::system::GetParameter(TEL_EMC_RESCUE_MODE_STATUS, IN_CELLULAR_MODE);
+    if (emcRescueMode != IN_CELLULAR_MODE) {
+        DelayedSingleton<CallDialog>::GetInstance()->DialogConnectExtension("CALL_FAILED_NO_SERVICE");
+        return TELEPHONY_ERR_NETWORK_NOT_IN_SERVICE;
+    }
     if (isEcc || callType == CallType::TYPE_SATELLITE || callType == CallType::TYPE_BLUETOOTH) {
         return TELEPHONY_SUCCESS;
     }

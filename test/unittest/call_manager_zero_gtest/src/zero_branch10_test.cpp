@@ -38,6 +38,7 @@
 #include "call_manager_service_proxy.h"
 #include "call_manager_proxy.h"
 #include "call_manager_service.h"
+#include "call_state_processor.h"
 
 namespace OHOS::Telephony {
 using namespace testing::ext;
@@ -901,5 +902,54 @@ HWTEST_F(ZeroBranch10Test, Telephony_SetTelCallState_DuplicateState_001, Functio
     EXPECT_EQ(call->SetTelCallState(TelCallState::CALL_STATUS_DISCONNECTING), CALL_ERR_NOT_NEW_STATE);
     EXPECT_EQ(call->GetTelCallState(), TelCallState::CALL_STATUS_DISCONNECTING);
     EXPECT_EQ(call->GetCallRunningState(), CallRunningState::CALL_RUNNING_STATE_ENDING);
+}
+
+HWTEST_F(ZeroBranch10Test, Telephony_CallStateProcessor_DisconnectEraseCall, TestSize.Level1)
+{
+    auto callStateProcessor = DelayedSingleton<CallStateProcessor>::GetInstance();
+    ASSERT_NE(callStateProcessor, nullptr);
+    CallObjectManager::callObjectPtrList_.clear();
+    callStateProcessor->activeCalls_.clear();
+    callStateProcessor->holdingCalls_.clear();
+    callStateProcessor->alertingCalls_.clear();
+    callStateProcessor->incomingCalls_.clear();
+    callStateProcessor->dialingCalls_.clear();
+ 
+    DialParaInfo dialingPara;
+    dialingPara.callId = 101;
+    dialingPara.accountId = 0;
+    dialingPara.callType = CallType::TYPE_IMS;
+    sptr<CallBase> dialingCall = new IMSCall(dialingPara);
+    ASSERT_NE(dialingCall, nullptr);
+    dialingCall->SetTelCallState(TelCallState::CALL_STATUS_DIALING);
+    CallObjectManager::AddOneCallObject(dialingCall);
+    DialParaInfo activePara;
+    activePara.callId = 102;
+    activePara.accountId = 0;
+    activePara.callType = CallType::TYPE_IMS;
+    sptr<CallBase> activeCall = new IMSCall(activePara);
+    ASSERT_NE(activeCall, nullptr);
+    activeCall->SetTelCallState(TelCallState::CALL_STATUS_ACTIVE);
+    CallObjectManager::AddOneCallObject(activeCall);
+    callStateProcessor->dialingCalls_.insert(101);
+    callStateProcessor->alertingCalls_.insert(101);
+    callStateProcessor->incomingCalls_.insert(101);
+    callStateProcessor->activeCalls_.insert(101);
+    callStateProcessor->holdingCalls_.insert(101);
+    callStateProcessor->AddCall(101, TelCallState::CALL_STATUS_DISCONNECTED);
+    EXPECT_EQ(callStateProcessor->GetCallNumber(TelCallState::CALL_STATUS_DIALING), 0);
+    EXPECT_EQ(callStateProcessor->GetCallNumber(TelCallState::CALL_STATUS_ALERTING), 0);
+    EXPECT_EQ(callStateProcessor->GetCallNumber(TelCallState::CALL_STATUS_INCOMING), 0);
+    EXPECT_EQ(callStateProcessor->GetCallNumber(TelCallState::CALL_STATUS_ACTIVE), 0);
+    EXPECT_EQ(callStateProcessor->GetCallNumber(TelCallState::CALL_STATUS_HOLDING), 0);
+    callStateProcessor->activeCalls_.insert(102);
+    callStateProcessor->holdingCalls_.insert(102);
+    callStateProcessor->AddCall(102, TelCallState::CALL_STATUS_DISCONNECTED);
+    EXPECT_EQ(callStateProcessor->GetCallNumber(TelCallState::CALL_STATUS_ACTIVE), 0);
+    EXPECT_EQ(callStateProcessor->GetCallNumber(TelCallState::CALL_STATUS_HOLDING), 0);
+    EXPECT_EQ(callStateProcessor->GetCallNumber(TelCallState::CALL_STATUS_DIALING), 0);
+    CallObjectManager::DeleteOneCallObject(dialingCall);
+    CallObjectManager::DeleteOneCallObject(activeCall);
+    CallObjectManager::callObjectPtrList_.clear();
 }
 }

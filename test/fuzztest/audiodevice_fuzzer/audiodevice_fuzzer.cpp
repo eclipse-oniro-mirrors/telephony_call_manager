@@ -24,6 +24,10 @@
 #include "cs_call.h"
 #include "fuzzer/FuzzedDataProvider.h"
 
+#ifdef CLANG_COVERAGE
+extern "C" void __gcov_dump(void) __attribute__((weak));
+#endif
+
 using namespace OHOS::Telephony;
 namespace OHOS {
 constexpr int32_t BOOL_NUM = 2;
@@ -40,7 +44,13 @@ constexpr int32_t WAIT_TIME = 2;
 
 void DestoryServiceInstance()
 {
-    DelayedSingleton<CallManagerService>::GetInstance();
+#ifdef CLANG_COVERAGE
+    if (__gcov_dump != nullptr) {
+        __gcov_dump();
+    }
+    fflush(nullptr);
+    _exit(0);
+#endif
 }
 
 void AudioControlManagerFunc(FuzzedDataProvider& provider)

@@ -44,12 +44,17 @@ static constexpr const char *ACTION_TYPE = "ACTION_TYPE";
 static constexpr const int64_t REJECT_BY_OOBE = 0;
 static constexpr const int64_t REJECT_BY_NUM_BLOCK = 1;
 static constexpr const int64_t REJECT_IN_FOCUSMODE = 2;
+// CHR msg type for bt call event
+static constexpr int32_t NOTIFY_BT_MO_DIAL_MSG_TYPE = 34;
+static constexpr int32_t NOTIFY_BT_MT_INCOMING_MSG_TYPE = 35;
+static constexpr int32_t NOTIFY_BT_ANSWER_MSG_TYPE = 36;
+static constexpr int32_t NOTIFY_BT_REJECT_MSG_TYPE = 37;
 
 enum class IncomingCallType {
     IMS_VOICE_INCOMING = 0,
     IMS_VIDEO_INCOMING,
     CS_VOICE_INCOMING,
-    EMC_RESUCE_INCOMING,
+    EMC_RESCUE_INCOMING,
 };
 
 class CallManagerHisysevent : public TelephonyHiSysEvent {
@@ -58,6 +63,7 @@ public:
     static void WriteIncomingCallBehaviorEvent(const int32_t slotId, int32_t callType, int32_t callMode);
     static void WriteIncomingNumIdentityBehaviorEvent(const int32_t markType, const bool isBlock,
         const int32_t blockReason);
+    static void WriteEmcRescueStateBehaviorEvent(EmcRescueStateCode state, int32_t data);
     static void WriteIncomingCallFaultEvent(const int32_t slotId, const int32_t callType, const int32_t videoState,
         const int32_t errCode, const std::string &desc);
     static void WriteDialCallFaultEvent(const int32_t slotId, const int32_t callType, const int32_t videoState,
@@ -87,6 +93,7 @@ public:
     static bool ReportEventToChrAsync(const std::string &moduleName, MessageParcel &parcelIn);
     static void ReportCallDropChrEvent(int32_t slotId, int32_t callIndex, int32_t dropReason);
     static void ReportCallDropChrEvent(int32_t callId, int32_t dropReason);
+    static void ReportBtCallChrEvent(int32_t msgType, int32_t phoneIndex);
 
 public:
     template<typename... Types>

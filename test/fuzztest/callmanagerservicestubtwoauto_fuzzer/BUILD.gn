@@ -23,7 +23,7 @@ ohos_fuzztest("CallManagerServiceStubTwoAutoFuzzTest") {
   module_output_path = "call_manager/call_manager"
   module_out_path = module_output_path
   fuzz_config_file =
-      "${CALL_MANAGER_PATH}/test/fuzztest/callmanagerservicestubtwo_auto_fuzzer"
+      "${CALL_MANAGER_PATH}/test/fuzztest/callmanagerservicestubtwoauto_fuzzer"
 
   include_dirs = [
     "${CALL_MANAGER_PATH}/interfaces/innerkits",
@@ -59,7 +59,7 @@ ohos_fuzztest("CallManagerServiceStubTwoAutoFuzzTest") {
 
   sources = [
     "${CALL_MANAGER_PATH}/test/fuzztest/common_fuzzer/addcalltoken_fuzzer.cpp",
-    "callmanagerservicestubtwo_auto_fuzzer.cpp",
+    "callmanagerservicestubtwoauto_fuzzer.cpp",
   ]
   sources += call_manager_sources
 }

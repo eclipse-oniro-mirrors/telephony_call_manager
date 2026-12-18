@@ -24,6 +24,8 @@
 #include "ims_conference.h"
 #include "report_call_info_handler.h"
 #include "telephony_log_wrapper.h"
+#include "telephony_types.h"
+#include "parameters.h"
 #include "voip_call.h"
 #include "fold_status_manager.h"
 #include "bluetooth_call.h"
@@ -43,6 +45,7 @@ bool CallObjectManager::isFirstDialCallAdded_ = false;
 bool CallObjectManager::needWaitHold_ = false;
 CellularCallInfo CallObjectManager::dialCallInfo_;
 constexpr int32_t CRS_TYPE = 2;
+constexpr const char *IN_CELLULAR_MODE = "0";
 constexpr uint64_t DISCONNECT_DELAY_TIME = 2000000;
 static constexpr const char *VIDEO_RING_PATH_FIX_TAIL = ".mp4";
 constexpr int32_t VIDEO_RING_PATH_FIX_TAIL_LENGTH = 4;
@@ -68,6 +71,7 @@ int32_t CallObjectManager::AddOneCallObject(sptr<CallBase> &call)
         }
     }
     ConnectAbilityIfNeed(call);
+    callObjectPtrList_.emplace_back(call);
     if (callObjectPtrList_.size() == ONE_CALL_EXIST) {
         DelayedSingleton<CallWiredHeadSet>::GetInstance()->Init();
         if (callObjectPtrList_.front()->GetTelCallState() == TelCallState::CALL_STATUS_DIALING) {
@@ -95,7 +99,17 @@ void CallObjectManager::ConnectAbilityIfNeed(sptr<CallBase> &call)
     CallAttributeInfo info;
     call->GetCallAttributeInfo(info);
     int32_t state;
+    bool isVoIPCallExists = false;
     DelayedSingleton<CallControlManager>::GetInstance()->GetVoIPCallState(state);
+    if (state == (int32_t)CallStateToApp::CALL_STATE_RINGING) {
+        isVoIPCallExists = true;
+    }
+    std::string emcRescueMode =
+        OHOS::system::GetParameter(TEL_EMC_RESCUE_MODE_STATUS, IN_CELLULAR_MODE);
+    if (callObjectPtrList_.size() == NO_CALL_EXIST && (!isVoIPCallExists || info.isEcc) &&
+        emcRescueMode == IN_CELLULAR_MODE) {
+        DelayedSingleton<CallConnectAbility>::GetInstance()->ConnectAbility();
+    }
 }
 
 int32_t CallObjectManager::AddOneVoipCallObject(CallAttributeInfo info)
@@ -309,7 +323,7 @@ int32_t CallObjectManager::HasNewCall()
 int32_t CallObjectManager::IsNewCallAllowedCreate(bool &enabled)
 {
     enabled = true;
-    std::lock_guard<ffrt::mutex> lock(listMutex_);
+    std::unique_lock<ffrt::mutex> lock(listMutex_);
     std::list<sptr<CallBase>>::iterator it;
     for (it = callObjectPtrList_.begin(); it != callObjectPtrList_.end(); ++it) {
         if ((*it)->GetCallType() != CallType::TYPE_VOIP &&
@@ -322,6 +336,7 @@ int32_t CallObjectManager::IsNewCallAllowedCreate(bool &enabled)
             return TELEPHONY_ERR_SUCCESS;
         }
     }
+    lock.unlock();
     int32_t count = 0;
     int32_t callNum = 2;
 #ifdef NOT_SUPPORT_MULTICALL

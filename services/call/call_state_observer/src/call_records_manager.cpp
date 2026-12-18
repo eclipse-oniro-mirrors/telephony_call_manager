@@ -24,6 +24,7 @@
 #include "securec.h"
 #include "call_earthquake_alarm_subscriber.h"
 #include <regex>
+#include "telephony_types.h"
 #include "telephony_cust_wrapper.h"
 #include "settings_datashare_helper.h"
 #include "call_manager_utils.h"
@@ -56,6 +57,7 @@ const std::string ANTIFRAUD_CENTER_BUNDLE_NAME = "";
 const std::string BEST_MIND_BUNDLE_NAME = "";
 const std::string TELEPHONY_IDENTITY_SWITCH = "";
 const std::string SETTINGS_DB_VALUE_EXIST = "1";
+const std::string IN_CELLULAR_MODE = "0";
 CallRecordsManager::CallRecordsManager() : callRecordsHandlerServerPtr_(nullptr) {}
 
 CallRecordsManager::~CallRecordsManager()
@@ -123,6 +125,12 @@ void CallRecordsManager::CallStateUpdated(
 {
     if (callObjectPtr != nullptr && callObjectPtr->GetCallType() == CallType::TYPE_VOIP) {
         TELEPHONY_LOGI("Voip call should not save cellular call records");
+        return;
+    }
+    std::string emcRescueMode =
+        OHOS::system::GetParameter(TEL_EMC_RESCUE_MODE_STATUS, IN_CELLULAR_MODE);
+    if (emcRescueMode != IN_CELLULAR_MODE) {
+        TELEPHONY_LOGI("Emergency rescue call should not save cellular call records");
         return;
     }
     CallAttributeInfo info;
