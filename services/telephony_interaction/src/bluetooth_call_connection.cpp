@@ -20,6 +20,7 @@
 #include "call_control_manager.h"
 #include "settings_datashare_helper.h"
 #include "report_call_info_handler.h"
+#include "call_manager_hisysevent.h"
 
 #ifdef CALL_MANAGER_CALL_TRANSFER
 #include "audio_device_manager.h"
@@ -67,6 +68,7 @@ int32_t BluetoothCallConnection::Dial(DialParaInfo &info)
 
     Bluetooth::BluetoothRemoteDevice device(info.phoneIndex == 1 ? secondaryPhoneMacAddress_ : macAddress_);
     profile->StartDial(device, number);
+    CallManagerHisysevent::ReportBtCallChrEvent(NOTIFY_BT_MO_DIAL_MSG_TYPE, info.phoneIndex);
     return TELEPHONY_SUCCESS;
 }
 

@@ -583,5 +583,16 @@ void CallManagerHisysevent::ReportCallDropChrEvent(int32_t callId, int32_t dropR
     call->SetApCauseReported(true);
     ReportCallDropChrEvent(call->GetSlotId(), call->GetCallIndex(), dropReason);
 }
+
+void CallManagerHisysevent::ReportBtCallChrEvent(int32_t msgType, int32_t phoneIndex)
+{
+    MessageParcel parcel;
+    if (!parcel.WriteInt32(msgType)) {
+        TELEPHONY_LOGE("write moduleId error.");
+        return;
+    }
+    parcel.WriteInt32(phoneIndex);
+    ReportEventToChrAsync("CallModule", parcel);
+}
 } // namespace Telephony
 } // namespace OHOS

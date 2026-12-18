@@ -43,6 +43,29 @@
 #include "audio_control_manager.h"
 #include "call_state_processor.h"
 
+#ifdef NOT_SUPPORT_MULTICALL
+#include "call_manager_hisysevent.h"
+#include "report_call_info_handler.h"
+ 
+static thread_local bool g_btChrWriteInt32ForceFail = false;
+ 
+class BtChrWriteInt32FailGuard {
+public:
+    BtChrWriteInt32FailGuard() { g_btChrWriteInt32ForceFail = true; }
+    ~BtChrWriteInt32FailGuard() { g_btChrWriteInt32ForceFail = false; }
+};
+ 
+namespace OHOS {
+bool Parcel::WriteInt32(int32_t value)
+{
+    if (g_btChrWriteInt32ForceFail) {
+        return false;
+    }
+    return WriteBuffer(&value, sizeof(value));
+}
+} // namespace OHOS
+#endif
+
 namespace OHOS {
 namespace Telephony {
 using namespace testing::ext;
@@ -1237,5 +1260,150 @@ HWTEST_F(ZeroBranch7Test, CallStatusCallback_SendMmiCodeResult_Report_001, TestS
     EXPECT_EQ(callStatusCallback->SendMmiCodeResult(mmiCodeInfo), TELEPHONY_SUCCESS);
     DelayedSingleton<CallDialog>::GetInstance()->isAbilityConnectDoneForMmi_.store(false);
 }
+
+#ifdef NOT_SUPPORT_MULTICALL
+/**
+ * @tc.number   CallManagerHisysevent_ReportBtCallChrEvent_0100
+ * @tc.name     Test ReportBtCallChrEvent with all bt chr msg types
+ * @tc.desc     New branch of ReportBtCallChrEvent: parcel.WriteInt32(msgType) success path; report
+ *              all four bt chr msg types (34-37) with main/secondary phoneIndex
+ */
+HWTEST_F(ZeroBranch7Test, CallManagerHisysevent_ReportBtCallChrEvent_0100, Function | MediumTest | Level1)
+{
+    EXPECT_EQ(NOTIFY_BT_MO_DIAL_MSG_TYPE, 34);
+    EXPECT_EQ(NOTIFY_BT_MT_INCOMING_MSG_TYPE, 35);
+    EXPECT_EQ(NOTIFY_BT_ANSWER_MSG_TYPE, 36);
+    EXPECT_EQ(NOTIFY_BT_REJECT_MSG_TYPE, 37);
+    // ext wrapper handle not inited, event is dropped safely by ReportEventToChrAsync
+    MessageParcel parcel;
+    EXPECT_FALSE(CallManagerHisysevent::ReportEventToChrAsync("CallModule", parcel));
+    CallManagerHisysevent::ReportBtCallChrEvent(NOTIFY_BT_MO_DIAL_MSG_TYPE, 0);
+    CallManagerHisysevent::ReportBtCallChrEvent(NOTIFY_BT_MT_INCOMING_MSG_TYPE, 1);
+    CallManagerHisysevent::ReportBtCallChrEvent(NOTIFY_BT_ANSWER_MSG_TYPE, 0);
+    CallManagerHisysevent::ReportBtCallChrEvent(NOTIFY_BT_REJECT_MSG_TYPE, 1);
+    EXPECT_TRUE(CallManagerHisysevent::telephonyExtHandle_ == nullptr);
+}
+ 
+/**
+ * @tc.number   CallManagerHisysevent_ReportBtCallChrEvent_0200
+ * @tc.name     Test ReportBtCallChrEvent with WriteInt32 failure
+ * @tc.desc     New branch of ReportBtCallChrEvent: parcel.WriteInt32(msgType) returns false, log
+ *              "write moduleId error" and return early; phoneIndex write and chr report are skipped
+ */
+HWTEST_F(ZeroBranch7Test, CallManagerHisysevent_ReportBtCallChrEvent_0200, Function | MediumTest | Level1)
+{
+    {
+        BtChrWriteInt32FailGuard forceWriteFail;
+        CallManagerHisysevent::ReportBtCallChrEvent(NOTIFY_BT_MO_DIAL_MSG_TYPE, 0);
+        CallManagerHisysevent::ReportBtCallChrEvent(NOTIFY_BT_MT_INCOMING_MSG_TYPE, 1);
+        CallManagerHisysevent::ReportBtCallChrEvent(NOTIFY_BT_ANSWER_MSG_TYPE, 0);
+        CallManagerHisysevent::ReportBtCallChrEvent(NOTIFY_BT_REJECT_MSG_TYPE, 1);
+    }
+    // success path is unaffected once failure injection ends
+    CallManagerHisysevent::ReportBtCallChrEvent(NOTIFY_BT_MO_DIAL_MSG_TYPE, 0);
+    EXPECT_TRUE(CallManagerHisysevent::telephonyExtHandle_ == nullptr);
+}
+ 
+/**
+ * @tc.number   CallStatusCallback_UpdateCallReportInfo_IncomingReportChr_0100
+ * @tc.name     Test UpdateCallReportInfo reports bt mt incoming chr event
+ * @tc.desc     New branch true path: state == CALL_STATUS_INCOMING triggers chr report(35) with
+ *              phoneIndex for both bluetooth and cs call types
+ */
+HWTEST_F(ZeroBranch7Test, CallStatusCallback_UpdateCallReportInfo_IncomingReportChr_0100,
+    Function | MediumTest | Level1)
+{
+    auto callback = std::make_shared<CallStatusCallback>();
+    EXPECT_NE(callback, nullptr);
+    DelayedSingleton<ReportCallInfoHandler>::GetInstance()->callStatusManagerPtr_ = nullptr;
+    CallReportInfo info;
+    info.callType = CallType::TYPE_BLUETOOTH;
+    info.state = TelCallState::CALL_STATUS_INCOMING;
+    info.index = 1;
+    info.phoneIndex = 0;
+    EXPECT_EQ(callback->UpdateCallReportInfo(info), TELEPHONY_ERR_LOCAL_PTR_NULL);
+    info.callType = CallType::TYPE_CS;
+    info.phoneIndex = 1;
+    EXPECT_EQ(callback->UpdateCallReportInfo(info), TELEPHONY_ERR_LOCAL_PTR_NULL);
+}
+ 
+/**
+ * @tc.number   CallStatusCallback_UpdateCallReportInfo_NotIncoming_0100
+ * @tc.name     Test UpdateCallReportInfo with non-incoming state
+ * @tc.desc     New branch false path: non-INCOMING state (ACTIVE) does not report bt mt incoming
+ *              chr event
+ */
+HWTEST_F(ZeroBranch7Test, CallStatusCallback_UpdateCallReportInfo_NotIncoming_0100,
+    Function | MediumTest | Level1)
+{
+    auto callback = std::make_shared<CallStatusCallback>();
+    EXPECT_NE(callback, nullptr);
+    DelayedSingleton<ReportCallInfoHandler>::GetInstance()->callStatusManagerPtr_ = nullptr;
+    CallReportInfo info;
+    info.callType = CallType::TYPE_CS;
+    info.state = TelCallState::CALL_STATUS_ACTIVE;
+    info.index = 1;
+    info.phoneIndex = 0;
+    EXPECT_EQ(callback->UpdateCallReportInfo(info), TELEPHONY_ERR_LOCAL_PTR_NULL);
+}
+ 
+/**
+ * @tc.number   BluetoothCall_AnswerCall_ReportChrEvent_0100
+ * @tc.name     Test BluetoothCall AnswerCall reports chr event
+ * @tc.desc     New stmt path: answer bt call executes chr report(36) with phoneIndex, main and
+ *              secondary phone both return TELEPHONY_SUCCESS
+ */
+HWTEST_F(ZeroBranch7Test, BluetoothCall_AnswerCall_ReportChrEvent_0100, Function | MediumTest | Level1)
+{
+    DialParaInfo info;
+    std::string macAddr = "00:11:22:33:44:55";
+    sptr<BluetoothCall> btCall = new BluetoothCall(info, macAddr, 0);
+    EXPECT_NE(btCall, nullptr);
+    EXPECT_EQ(btCall->AnswerCall(0, false), TELEPHONY_SUCCESS);
+    std::string secondaryMacAddr = "66:77:88:99:AA:BB";
+    sptr<BluetoothCall> secondCall = new BluetoothCall(info, secondaryMacAddr, 1);
+    EXPECT_NE(secondCall, nullptr);
+    EXPECT_EQ(secondCall->AnswerCall(0, false), TELEPHONY_SUCCESS);
+}
+ 
+/**
+ * @tc.number   BluetoothCall_RejectCall_ReportChrEvent_0100
+ * @tc.name     Test BluetoothCall RejectCall reports chr event
+ * @tc.desc     New stmt path: reject bt call executes chr report(37) with phoneIndex, main and
+ *              secondary phone both return TELEPHONY_SUCCESS
+ */
+HWTEST_F(ZeroBranch7Test, BluetoothCall_RejectCall_ReportChrEvent_0100, Function | MediumTest | Level1)
+{
+    DialParaInfo info;
+    std::string macAddr = "00:11:22:33:44:55";
+    sptr<BluetoothCall> btCall = new BluetoothCall(info, macAddr, 0);
+    EXPECT_NE(btCall, nullptr);
+    EXPECT_EQ(btCall->RejectCall(), TELEPHONY_SUCCESS);
+    std::string secondaryMacAddr = "66:77:88:99:AA:BB";
+    sptr<BluetoothCall> secondCall = new BluetoothCall(info, secondaryMacAddr, 1);
+    EXPECT_NE(secondCall, nullptr);
+    EXPECT_EQ(secondCall->RejectCall(), TELEPHONY_SUCCESS);
+}
+ 
+/**
+ * @tc.number   BluetoothCallConnection_Dial_ReportChrEvent_0100
+ * @tc.name     Test BluetoothCallConnection Dial guard before chr report
+ * @tc.desc     Host ut has no bt remote proxy, GetSupportBtCall() is false and Dial returns early;
+ *              the new mo-dial chr report stmt(34) needs acl connected (covered by device dt)
+ */
+HWTEST_F(ZeroBranch7Test, BluetoothCallConnection_Dial_ReportChrEvent_0100, Function | MediumTest | Level1)
+{
+    auto btConn = DelayedSingleton<BluetoothCallConnection>::GetInstance();
+    EXPECT_NE(btConn, nullptr);
+    btConn->SetMacAddress(0, "00:11:22:33:44:55");
+    btConn->SetMacAddress(1, "66:77:88:99:AA:BB");
+    DialParaInfo info;
+    info.number = "13800138000";
+    info.phoneIndex = 0;
+    EXPECT_EQ(btConn->Dial(info), CALL_ERR_BLUETOOTH_CONNECTION_FAILED);
+    info.phoneIndex = 1;
+    EXPECT_EQ(btConn->Dial(info), CALL_ERR_BLUETOOTH_CONNECTION_FAILED);
+}
+#endif
 } // namespace Telephony
 } // namespace OHOS
