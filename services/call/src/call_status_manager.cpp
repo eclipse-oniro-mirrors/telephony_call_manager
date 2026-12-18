@@ -140,7 +140,6 @@ int32_t CallStatusManager::ReportCallProcedureEvents(const std::string &callId, 
 
 int32_t CallStatusManager::HandleCallReportInfo(const CallDetailInfo &info)
 {
-    int32_t ret = TELEPHONY_ERR_FAIL;
     callReportInfo_ = info;
 #ifdef NOT_SUPPORT_MULTICALL
     if (InterceptIncomingCallWhileTransientCallExist(info)) {
@@ -158,13 +157,7 @@ int32_t CallStatusManager::HandleCallReportInfo(const CallDetailInfo &info)
     if (info.callType == CallType::TYPE_BLUETOOTH) {
         HandleBluetoothCallReportInfo(info);
     }
-    ret = HandleCallReportState(info);
-    HandleDsdaInfo(info.accountId);
-    DelayedSingleton<BluetoothCallService>::GetInstance()->GetCallState();
-#ifdef NOT_SUPPORT_MULTICALL
-    TryReplayTransientPendingIncomingCalls(info);
-#endif
-    return ret;
+    return HandleCallReportState(info);
 }
 
 int32_t CallStatusManager::HandleCallReportState(const CallDetailInfo &info)
@@ -205,6 +198,13 @@ int32_t CallStatusManager::HandleCallReportState(const CallDetailInfo &info)
             TELEPHONY_LOGE("Invalid call state!");
             break;
     }
+    HandleDsdaInfo(info.accountId);
+    DelayedSingleton<BluetoothCallService>::GetInstance()->GetCallState();
+#ifdef NOT_SUPPORT_MULTICALL
+    if (ret == TELEPHONY_SUCCESS) {
+        TryReplayTransientPendingIncomingCalls(info);
+    }
+#endif
     return ret;
 }
 
