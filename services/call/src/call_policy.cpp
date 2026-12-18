@@ -200,6 +200,20 @@ int32_t CallPolicy::CheckNormalDialPolicy(bool isEcc, int32_t slotId, CallType c
     if (isEcc || callType == CallType::TYPE_SATELLITE || callType == CallType::TYPE_BLUETOOTH) {
         return TELEPHONY_SUCCESS;
     }
+    int32_t ret = CheckSimCardAndAirplaneMode(slotId);
+    if (ret != TELEPHONY_SUCCESS) {
+        return ret;
+    }
+    bool isRoaming = false;
+    ret = CheckSimActiveAndNetworkState(slotId, isRoaming);
+    if (ret != TELEPHONY_SUCCESS) {
+        return ret;
+    }
+    return CheckCtCardImsState(slotId, isRoaming);
+}
+
+int32_t CallPolicy::CheckSimCardAndAirplaneMode(int32_t slotId)
+{
     bool hasSimCard = false;
     DelayedRefSingleton<CoreServiceClient>::GetInstance().HasSimCard(slotId, hasSimCard);
     if (!hasSimCard) {
@@ -214,13 +228,16 @@ int32_t CallPolicy::CheckNormalDialPolicy(bool isEcc, int32_t slotId, CallType c
         DelayedSingleton<CallDialog>::GetInstance()->DialogConnectExtension("CALL_FAILED_IN_AIRPLANE_MODE");
         return TELEPHONY_ERR_AIRPLANE_MODE_ON;
     }
+    return TELEPHONY_SUCCESS;
+}
 
+int32_t CallPolicy::CheckSimActiveAndNetworkState(int32_t slotId, bool &isRoaming)
+{
     if (!DelayedRefSingleton<CoreServiceClient>::GetInstance().IsSimActive(slotId)) {
         TELEPHONY_LOGE("Call failed due to sim inactive");
         DelayedSingleton<CallDialog>::GetInstance()->DialogConnectExtension("CALL_FAILED_NO_SERVICE");
         return TELEPHONY_ERR_NETWORK_NOT_IN_SERVICE;
     }
-
     sptr<NetworkState> networkState = nullptr;
     RegServiceState regStatus = RegServiceState::REG_STATE_UNKNOWN;
     DelayedRefSingleton<CoreServiceClient>::GetInstance().GetNetworkState(slotId, networkState);
@@ -232,11 +249,16 @@ int32_t CallPolicy::CheckNormalDialPolicy(bool isEcc, int32_t slotId, CallType c
         DelayedSingleton<CallDialog>::GetInstance()->DialogConnectExtension("CALL_FAILED_NO_SERVICE");
         return TELEPHONY_ERR_NETWORK_NOT_IN_SERVICE;
     }
+    isRoaming = networkState->IsRoaming();
+    return TELEPHONY_SUCCESS;
+}
+
+int32_t CallPolicy::CheckCtCardImsState(int32_t slotId, bool isRoaming)
+{
     ImsRegInfo info;
     DelayedRefSingleton<CoreServiceClient>::GetInstance().GetImsRegStatus(slotId, ImsServiceType::TYPE_VOICE, info);
     bool isImsRegistered = info.imsRegState == ImsRegState::IMS_REGISTERED;
     bool isCTSimCard = false;
-    bool isRoaming = networkState->IsRoaming();
     DelayedRefSingleton<CoreServiceClient>::GetInstance().IsCTSimCard(slotId, isCTSimCard);
     if (isCTSimCard && !isRoaming && !isImsRegistered && IsCtSimCardSwitchToChnOrMc(slotId)) {
         TELEPHONY_LOGE("Call failed due to CT card IMS is UNREGISTERED");
