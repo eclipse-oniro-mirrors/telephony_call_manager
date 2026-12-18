@@ -140,6 +140,7 @@ int32_t CallStatusManager::ReportCallProcedureEvents(const std::string &callId, 
 
 int32_t CallStatusManager::HandleCallReportInfo(const CallDetailInfo &info)
 {
+    int32_t ret = TELEPHONY_ERR_FAIL;
     callReportInfo_ = info;
 #ifdef NOT_SUPPORT_MULTICALL
     if (InterceptIncomingCallWhileTransientCallExist(info)) {
