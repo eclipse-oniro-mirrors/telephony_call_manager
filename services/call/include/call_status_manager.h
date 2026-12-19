@@ -17,6 +17,7 @@
 #define CALL_STATUS_MANAGER_H
 
 #include <map>
+#include <memory>
 
 #include "refbase.h"
 #include "ffrt.h"
@@ -46,8 +47,11 @@ const int32_t SLOT_NUM = 2;
 constexpr int32_t DEVICE_PROVISION_UNDEF = -1;
 constexpr int32_t DEVICE_PROVISION_INVALID = 0;
 constexpr int32_t DEVICE_PROVISION_VALID = 1;
+constexpr int32_t MAX_TRANSIENT_PENDING_INCOMING_CALLS = 10;
+constexpr uint64_t TRANSIENT_REPLAY_DELAY_US = 2000000;
+constexpr int64_t TRANSIENT_PENDING_INCOMING_CALL_EXPIRE_MS = 50000;
 
-class CallStatusManager : public CallStatusPolicy {
+class CallStatusManager : public CallStatusPolicy, public std::enable_shared_from_this<CallStatusManager> {
 public:
     CallStatusManager();
     ~CallStatusManager();
@@ -169,6 +173,7 @@ private:
     void SetDistributedDeviceDialing(sptr<CallBase> call, bool isDistributedDeviceDialing);
     void BtCallDialingHandleFirst(sptr<CallBase> call, const CallDetailInfo &infol);
     int32_t HandleCallReportInfoEx(const CallDetailInfo &info);
+    int32_t HandleCallReportState(const CallDetailInfo &info);
     void ClearPendingState(sptr<CallBase> &call);
     void RefreshCallDisconnectReason(const sptr<CallBase> &call, int32_t reason, const std::string &message);
     void AcquireDisconnectedLock(const sptr<CallBase> &call);
@@ -180,7 +185,13 @@ private:
 
 #ifdef NOT_SUPPORT_MULTICALL
     void AnswerPendingCall();
+    bool InterceptIncomingCallWhileTransientCallExist(const CallDetailInfo &info);
+    void RemoveTransientPendingIncomingCall(const CallDetailInfo &info);
+    void ReplayTransientPendingIncomingCalls();
+    void ScheduleTransientPendingIncomingReplay();
+    void TryReplayTransientPendingIncomingCalls(const CallDetailInfo &info);
 #endif
+    bool IsSamePendingIncomingCall(const CallDetailInfo &lhs, const CallDetailInfo &rhs);
     bool IsFromTheSameNumberAtTheSameTime(const sptr<CallBase> &newCall);
     void ModifyEsimType();
     int32_t RefreshOldCall(const CallDetailInfo &info, bool &isExistedOldCall);
@@ -221,6 +232,15 @@ private:
     ffrt::mutex mutex_;
     static std::atomic<int32_t> deviceProvisioned_;
     static std::atomic<int32_t> userSetupComplete_;
+#ifdef NOT_SUPPORT_MULTICALL
+    struct TransientPendingIncomingCall {
+        CallDetailInfo info;
+        int64_t cachedTimeMs = 0;
+    };
+    std::list<TransientPendingIncomingCall> transientPendingIncomingCalls_;
+    ffrt::mutex transientPendingIncomingMtx_;
+    bool transientReplayScheduled_ = false;
+#endif
 #ifdef CALL_MANAGER_WATCH_CALL_BLOCKING
     void *watchSystemServiceHandler_{nullptr};
     IWatchTelephonyNode *watchTelephonyNode_{nullptr};

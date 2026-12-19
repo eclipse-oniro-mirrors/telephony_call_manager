@@ -15,6 +15,7 @@
 
 #include "call_status_manager.h"
 
+#include <chrono>
 #include <securec.h>
 
 #include "antifraud_service.h"
@@ -142,12 +143,28 @@ int32_t CallStatusManager::HandleCallReportInfo(const CallDetailInfo &info)
 {
     int32_t ret = TELEPHONY_ERR_FAIL;
     callReportInfo_ = info;
+#ifdef NOT_SUPPORT_MULTICALL
+    if (InterceptIncomingCallWhileTransientCallExist(info)) {
+        return TELEPHONY_SUCCESS;
+    }
+    RemoveTransientPendingIncomingCall(info);
+#endif
     if (info.callType == CallType::TYPE_VOIP) {
-        return HandleVoipCallReportInfo(info);
+        ret = HandleVoipCallReportInfo(info);
+#ifdef NOT_SUPPORT_MULTICALL
+        TryReplayTransientPendingIncomingCalls(info);
+#endif
+        return ret;
     }
     if (info.callType == CallType::TYPE_BLUETOOTH) {
         HandleBluetoothCallReportInfo(info);
     }
+    return HandleCallReportState(info);
+}
+
+int32_t CallStatusManager::HandleCallReportState(const CallDetailInfo &info)
+{
+    int32_t ret = TELEPHONY_ERR_FAIL;
     switch (info.state) {
         case TelCallState::CALL_STATUS_ACTIVE:
             ret = ActiveHandle(info);
@@ -183,12 +200,157 @@ int32_t CallStatusManager::HandleCallReportInfo(const CallDetailInfo &info)
             TELEPHONY_LOGE("Invalid call state!");
             break;
     }
-    TELEPHONY_LOGI("Entry CallStatusManager HandleCallReportInfo");
     HandleDsdaInfo(info.accountId);
     DelayedSingleton<BluetoothCallService>::GetInstance()->GetCallState();
-    TELEPHONY_LOGI("End CallStatusManager HandleCallReportInfo");
+#ifdef NOT_SUPPORT_MULTICALL
+    if (ret == TELEPHONY_SUCCESS) {
+        TryReplayTransientPendingIncomingCalls(info);
+    }
+#endif
     return ret;
 }
+
+
+// 同一通话判定：BT 用 index+phoneIndex，VoIP 用 voipCallId
+bool CallStatusManager::IsSamePendingIncomingCall(const CallDetailInfo &lhs, const CallDetailInfo &rhs)
+{
+    if (lhs.callType != rhs.callType) {
+        return false;
+    }
+    if (lhs.callType == CallType::TYPE_VOIP) {
+        return lhs.voipCallInfo.voipCallId == rhs.voipCallInfo.voipCallId;
+    }
+    return lhs.index == rhs.index && lhs.phoneIndex == rhs.phoneIndex;
+}
+
+#ifdef NOT_SUPPORT_MULTICALL
+bool CallStatusManager::InterceptIncomingCallWhileTransientCallExist(const CallDetailInfo &info)
+{
+    if (info.state != TelCallState::CALL_STATUS_INCOMING && info.state != TelCallState::CALL_STATUS_WAITING) {
+        return false;
+    }
+    bool hasTransientCall = CallObjectManager::IsCallExist(TelCallState::CALL_STATUS_DIALING) ||
+        CallObjectManager::IsCallExist(TelCallState::CALL_STATUS_ALERTING) ||
+        CallObjectManager::IsCallExist(TelCallState::CALL_STATUS_INCOMING) ||
+        CallObjectManager::IsCallExist(TelCallState::CALL_STATUS_WAITING);
+    if (!hasTransientCall) {
+        return false;
+    }
+    sptr<CallBase> call = nullptr;
+    if (info.callType == CallType::TYPE_VOIP) {
+        call = CallObjectManager::GetOneCallObjectByVoipCallId(
+            info.voipCallInfo.voipCallId, info.voipCallInfo.voipBundleName, info.voipCallInfo.uid);
+    } else {
+        call = CallObjectManager::GetOneCallObjectByIndexSlotIdAndCallType(
+            info.index, info.accountId, info.callType, info.phoneIndex);
+    }
+    if (call != nullptr) {
+        return false;
+    }
+    {
+        std::lock_guard<ffrt::mutex> lock(transientPendingIncomingMtx_);
+        int64_t nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+        transientPendingIncomingCalls_.remove_if([nowMs](const TransientPendingIncomingCall &cached) {
+            return (nowMs - cached.cachedTimeMs) > TRANSIENT_PENDING_INCOMING_CALL_EXPIRE_MS;
+        });
+        for (auto it = transientPendingIncomingCalls_.begin(); it != transientPendingIncomingCalls_.end(); ++it) {
+            if (IsSamePendingIncomingCall(it->info, info)) {
+                it->info = info;
+                it->cachedTimeMs = nowMs;
+                TELEPHONY_LOGI("transient call exists, intercept incoming call type=%{public}d index=%{public}d",
+                    static_cast<int32_t>(info.callType), info.index);
+                return true;
+            }
+        }
+        if (transientPendingIncomingCalls_.size() >= MAX_TRANSIENT_PENDING_INCOMING_CALLS) {
+            TELEPHONY_LOGW("transient pending incoming calls reach limit, drop type=%{public}d index=%{public}d",
+                static_cast<int32_t>(info.callType), info.index);
+            return true;
+        }
+        transientPendingIncomingCalls_.push_back({info, nowMs});
+    }
+    TELEPHONY_LOGI("transient call exists, intercept incoming call type=%{public}d index=%{public}d",
+        static_cast<int32_t>(info.callType), info.index);
+    return true;
+}
+
+void CallStatusManager::RemoveTransientPendingIncomingCall(const CallDetailInfo &info)
+{
+    std::lock_guard<ffrt::mutex> lock(transientPendingIncomingMtx_);
+    transientPendingIncomingCalls_.remove_if([this, &info](const TransientPendingIncomingCall &cached) {
+        return IsSamePendingIncomingCall(cached.info, info);
+    });
+}
+
+void CallStatusManager::ReplayTransientPendingIncomingCalls()
+{
+    bool hasTransientCall = CallObjectManager::IsCallExist(TelCallState::CALL_STATUS_DIALING) ||
+        CallObjectManager::IsCallExist(TelCallState::CALL_STATUS_ALERTING) ||
+        CallObjectManager::IsCallExist(TelCallState::CALL_STATUS_INCOMING) ||
+        CallObjectManager::IsCallExist(TelCallState::CALL_STATUS_WAITING);
+    if (hasTransientCall) {
+        return;
+    }
+    CallDetailInfo replayInfo;
+    bool hasReplayCall = false;
+    {
+        std::lock_guard<ffrt::mutex> lock(transientPendingIncomingMtx_);
+        int64_t nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+        transientPendingIncomingCalls_.remove_if([nowMs](const TransientPendingIncomingCall &cached) {
+            if ((nowMs - cached.cachedTimeMs) > TRANSIENT_PENDING_INCOMING_CALL_EXPIRE_MS) {
+                TELEPHONY_LOGW("drop expired transient pending incoming call type=%{public}d index=%{public}d",
+                    static_cast<int32_t>(cached.info.callType), cached.info.index);
+                return true;
+            }
+            return false;
+        });
+        if (!transientPendingIncomingCalls_.empty()) {
+            replayInfo = transientPendingIncomingCalls_.front().info;
+            transientPendingIncomingCalls_.pop_front();
+            hasReplayCall = true;
+        }
+    }
+    if (!hasReplayCall) {
+        return;
+    }
+    TELEPHONY_LOGI("replay transient pending incoming call type=%{public}d index=%{public}d",
+        static_cast<int32_t>(replayInfo.callType), replayInfo.index);
+    HandleCallReportInfo(replayInfo);
+}
+
+void CallStatusManager::ScheduleTransientPendingIncomingReplay()
+{
+    {
+        std::lock_guard<ffrt::mutex> lock(transientPendingIncomingMtx_);
+        if (transientReplayScheduled_) {
+            return;
+        }
+        transientReplayScheduled_ = true;
+    }
+    ffrt::submit_h([weakThis = weak_from_this()]() {
+        std::shared_ptr<CallStatusManager> sharedThis = weakThis.lock();
+        if (sharedThis == nullptr) {
+            return;
+        }
+        {
+            std::lock_guard<ffrt::mutex> lock(sharedThis->transientPendingIncomingMtx_);
+            sharedThis->transientReplayScheduled_ = false;
+        }
+        sharedThis->ReplayTransientPendingIncomingCalls();
+        }, {}, {}, ffrt::task_attr().delay(TRANSIENT_REPLAY_DELAY_US));
+}
+
+void CallStatusManager::TryReplayTransientPendingIncomingCalls(const CallDetailInfo &info)
+{
+    if (info.state == TelCallState::CALL_STATUS_ACTIVE) {
+        ReplayTransientPendingIncomingCalls();
+    } else if (info.state == TelCallState::CALL_STATUS_DISCONNECTED) {
+        ScheduleTransientPendingIncomingReplay();
+    }
+}
+#endif // NOT_SUPPORT_MULTICALL
 
 void CallStatusManager::HandleBluetoothCallReportInfo(const CallDetailInfo &info)
 {
