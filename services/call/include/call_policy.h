@@ -85,6 +85,9 @@ public:
 
 private:
     bool IsCtSimCardSwitchToChnOrMc(int32_t slotId);
+    int32_t CheckSimCardAndAirplaneMode(int32_t slotId);
+    int32_t CheckSimActiveAndNetworkState(int32_t slotId, bool &isRoaming);
+    int32_t CheckCtCardImsState(int32_t slotId, bool isRoaming);
     std::shared_ptr<EdmCallPolicy> edmCallPolicy_{nullptr};
     int32_t CheckDialType(DialType dialType);
     int32_t CheckMdmPolicy(const std::string &phoneNum);
