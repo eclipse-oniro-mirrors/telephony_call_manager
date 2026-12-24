@@ -158,7 +158,7 @@ enum class VoipProcedureEvent {
     REPORT_CALL_STATE_TO_CALLUI,                        // detail ref: tel call state
     REPORT_AUDIO_EVENT_TO_CALLUI,                       // detail ref: audio event
     // CallUi -> CallManager
-    CALLUI_SEND_CALL_CONTROL_EVENT,                               // detail ref: CalluiSendUiEventDetail, such as answer, hungup,
+    CALLUI_SEND_CALL_CONTROL_EVENT,                     // detail ref: CalluiSendUiEventDetail, such as answer, hungup,
                                                         // reject, audio operation.
     //CallManager inner
     CALLMANAGER_ANSWER_VOIP,                            // detail ref: 0
