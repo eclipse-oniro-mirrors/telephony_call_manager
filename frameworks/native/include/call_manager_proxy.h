@@ -16,6 +16,7 @@
 #ifndef CALL_MANAGER_PROXY_H
 #define CALL_MANAGER_PROXY_H
 
+#include <atomic>
 #include <string_ex.h>
 #include <mutex>
 
@@ -197,7 +198,7 @@ private:
     int32_t systemAbilityId_;
     ffrt::shared_mutex clientLock_{};
     bool registerStatus_;
-    bool initStatus_;
+    std::atomic<bool> initStatus_;
     sptr<ICallManagerService> callManagerServicePtr_ = nullptr;
     sptr<CallAbilityCallback> callAbilityCallbackPtr_ = nullptr;
     ffrt::mutex mutex_;

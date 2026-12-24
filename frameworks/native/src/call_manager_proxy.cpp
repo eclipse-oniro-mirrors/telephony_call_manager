@@ -60,11 +60,11 @@ std::unique_ptr<CallManagerCallback> CallManagerProxy::GetCallBack()
 
 void CallManagerProxy::Init(int32_t systemAbilityId)
 {
-    if (initStatus_) {
+    std::unique_lock<ffrt::mutex> lock(mutex_);
+    if (initStatus_.load()) {
         TELEPHONY_LOGW("you have already initialized");
         return;
     }
-    std::unique_lock<ffrt::mutex> lock(mutex_);
     systemAbilityId_ = systemAbilityId;
 #ifdef CALL_MANAGER_AUTO_START_OPTIMIZE
     if (!IsServiceStart()) {
@@ -91,7 +91,7 @@ void CallManagerProxy::Init(int32_t systemAbilityId)
         TELEPHONY_LOGE("connect service failed,errCode: %{public}d", result);
         return;
     }
-    initStatus_ = true;
+    initStatus_.store(true);
     TELEPHONY_LOGD("connected to call manager service successfully!");
 }
 

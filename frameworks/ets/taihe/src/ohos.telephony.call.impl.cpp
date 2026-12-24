@@ -1076,6 +1076,11 @@ static void SetCallRestrictionCallback(int32_t slotId, ::ohos::telephony::call::
 
     CallRestrictionInfo infores;
     infores.mode = static_cast<OHOS::Telephony::CallRestrictionMode>(info.mode.get_value());
+    if (info.password.size() > kMaxNumberLen) {
+        TELEPHONY_LOGE("static void SetCallRestrictionCallback info.password too long");
+        ConvertErrorForBusinessError(TELEPHONY_ERR_ARGUMENT_INVALID);
+        return;
+    }
     std::copy(info.password.begin(), info.password.end(), infores.password);
     infores.fac = static_cast<OHOS::Telephony::CallRestrictionType>(info.type.get_value());
     int32_t errorCode = OHOS::DelayedSingleton<CallManagerClient>::GetInstance()->SetCallRestriction(slotId, infores);
