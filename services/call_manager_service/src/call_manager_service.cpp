@@ -496,8 +496,8 @@ int32_t CallManagerService::AnswerCall(int32_t callId, int32_t videoState, bool 
         return TELEPHONY_ERR_PERMISSION_ERR;
     }
     DelayedSingleton<CallManagerHisysevent>::GetInstance()->SetAnswerStartTime();
-    CallManagerHisysevent::RecordVoipProcedure(callId,
-        VoipProcedureEvent::CALLUI_SEND_UI_EVENT, static_cast<int32_t>(CalluiSendUiEventDetail::CALLUI_ANSWER_VOIP));
+    CallManagerHisysevent::RecordVoipProcedure(callId, VoipProcedureEvent::CALLUI_SEND_CALL_CONTROL_EVENT,
+        static_cast<int32_t>(CalluiSendUiEventDetail::CALLUI_ANSWER_VOIP));
     if (callControlManagerPtr_ != nullptr) {
         return callControlManagerPtr_->AnswerCall(callId, videoState, isRTT);
     } else {
@@ -520,8 +520,8 @@ int32_t CallManagerService::RejectCall(int32_t callId, bool rejectWithMessage, s
         TELEPHONY_LOGE("SEBD_MESSAGES Permission denied!");
         return TELEPHONY_ERR_PERMISSION_ERR;
     }
-    CallManagerHisysevent::RecordVoipProcedure(callId,
-        VoipProcedureEvent::CALLUI_SEND_UI_EVENT, static_cast<int32_t>(CalluiSendUiEventDetail::CALLUI_REJECT_VOIP));
+    CallManagerHisysevent::RecordVoipProcedure(callId, VoipProcedureEvent::CALLUI_SEND_CALL_CONTROL_EVENT,
+        static_cast<int32_t>(CalluiSendUiEventDetail::CALLUI_REJECT_VOIP));
     if (callControlManagerPtr_ != nullptr) {
         return callControlManagerPtr_->RejectCall(callId, rejectWithMessage, textMessage);
     } else {
@@ -540,8 +540,8 @@ int32_t CallManagerService::HangUpCall(int32_t callId)
         TELEPHONY_LOGE("Permission denied!");
         return TELEPHONY_ERR_PERMISSION_ERR;
     }
-    CallManagerHisysevent::RecordVoipProcedure(callId,
-        VoipProcedureEvent::CALLUI_SEND_UI_EVENT, static_cast<int32_t>(CalluiSendUiEventDetail::CALLUI_HUNGUP_VOIP));
+    CallManagerHisysevent::RecordVoipProcedure(callId, VoipProcedureEvent::CALLUI_SEND_CALL_CONTROL_EVENT,
+        static_cast<int32_t>(CalluiSendUiEventDetail::CALLUI_HUNGUP_VOIP));
     if (callControlManagerPtr_ != nullptr) {
         return callControlManagerPtr_->HangUpCall(callId);
     } else {

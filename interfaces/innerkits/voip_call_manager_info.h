@@ -128,7 +128,7 @@ enum class VoipProcedureScenarioEvent {
     VOIP_REPORT_AUDIO_CHANGE,
     SEND_UI_EVENT_TO_VOIP,
     REPORT_CALL_INFO_TO_CALLUI,
-    CALLUI_SEND_UI_EVENT,
+    CALLUI_SEND_CALL_CONTROL_EVENT,
     AUDIO_OPERATION_FOR_VOIP,
     AUDIO_EVENT_FROM_AUDIOFW,
     COMMON_EVENT,
@@ -158,7 +158,7 @@ enum class VoipProcedureEvent {
     REPORT_CALL_STATE_TO_CALLUI,                        // detail ref: tel call state
     REPORT_AUDIO_EVENT_TO_CALLUI,                       // detail ref: audio event
     // CallUi -> CallManager
-    CALLUI_SEND_UI_EVENT,                               // detail ref: CalluiSendUiEventDetail, such as answer, hungup,
+    CALLUI_SEND_CALL_CONTROL_EVENT,                     // detail ref: CalluiSendUiEventDetail, such as answer, hungup,
                                                         // reject, audio operation.
     //CallManager inner
     CALLMANAGER_ANSWER_VOIP,                            // detail ref: 0
@@ -167,6 +167,7 @@ enum class VoipProcedureEvent {
     CALLMANAGER_MUTE_VOIP,                              // detail ref: callAudioEvent
     CALLMANAGER_HANDLE_CALL_STATE_CHANGE,               // detail no
     CALLMANAGER_HANDLE_AUDIO_CHANGE,                    // detail no
+    CALLUI_SEND_AUDIO_CONTROL_EVENT,                    // detail ref: CallAudioEvent, such as mute, speaker,
 };
 
 enum class CalluiSendUiEventDetail {

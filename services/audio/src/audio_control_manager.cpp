@@ -1429,7 +1429,7 @@ int32_t AudioControlManager::MuteRinger()
             !DelayedSingleton<CallControlManager>::GetInstance()->HasCall()) {
             auto voipCall = static_cast<VoIPCall *>(incomingCall.GetRefPtr());
             CallManagerHisysevent::RecordVoipProcedure(voipCall->GetVoipCallId(),
-                VoipProcedureEvent::CALLUI_SEND_UI_EVENT,
+                VoipProcedureEvent::CALLUI_SEND_CALL_CONTROL_EVENT,
                 static_cast<int32_t>(CalluiSendUiEventDetail::CALLUI_MUTE_VOIP_RINGER));
             if (voipCall->GetUserMuteRingToneAllowed()) {
                 voipCall->SetMute(AUDIO_EVENT_MUTED_RINGTONE, voipCall->GetSlotId());
