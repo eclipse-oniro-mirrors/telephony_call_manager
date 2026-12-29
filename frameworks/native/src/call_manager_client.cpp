@@ -37,7 +37,8 @@ CallManagerClient::~CallManagerClient() {}
 
 void CallManagerClient::Init(int32_t systemAbilityId)
 {
-    if (!isInit_.load()) {
+    static std::once_flag initFlag;
+    std::call_once(initFlag, [this, systemAbilityId]() {
         g_callManagerProxy = DelayedSingleton<CallManagerProxy>::GetInstance();
         if (g_callManagerProxy == nullptr) {
             TELEPHONY_LOGE("g_callManagerProxy is nullptr");
@@ -45,8 +46,8 @@ void CallManagerClient::Init(int32_t systemAbilityId)
         }
         g_callManagerProxy->Init(systemAbilityId);
         isInit_.store(true);
-    }
-    TELEPHONY_LOGI("CallManagerClient init success!");
+        TELEPHONY_LOGI("CallManagerClient init success!");
+    });
 }
 
 void CallManagerClient::UnInit()
