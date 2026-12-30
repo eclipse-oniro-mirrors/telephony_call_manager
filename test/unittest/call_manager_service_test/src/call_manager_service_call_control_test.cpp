@@ -193,7 +193,7 @@ HWTEST_F(CallManagerServiceTest, CallManagerService_RejectCall_0100, TestSize.Le
 {
     SetCallControlManagerNull();
     std::u16string textMessage = Str8ToStr16("test");
-    int32_t ret = service_->RejectCall(1, true, textMessage);
+    int32_t ret = service_->RejectCall(1, false, textMessage);
     EXPECT_EQ(ret, TELEPHONY_ERR_LOCAL_PTR_NULL);
 }
 
