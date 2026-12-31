@@ -1369,9 +1369,8 @@ napi_value NapiCallManager::AnswerCall(napi_env env, napi_callback_info info)
     if (argc == ZERO_VALUE) {
         TELEPHONY_LOGI("no param input");
     } else if (argc == ONLY_ONE_VALUE) {
-        if (NapiCallManagerUtils::MatchValueType(env, argv[ARRAY_INDEX_FIRST], napi_undefined) ||
-            NapiCallManagerUtils::MatchValueType(env, argv[ARRAY_INDEX_FIRST], napi_null)) {
-            TELEPHONY_LOGI("undefined or null param is detected, treating as no param input.");
+        if (NapiCallManagerUtils::MatchValueType(env, argv[ARRAY_INDEX_FIRST], napi_undefined)) {
+            TELEPHONY_LOGI("undefined param is detected, treating as no param input.");
         } else if (NapiCallManagerUtils::MatchValueType(env, argv[ARRAY_INDEX_FIRST], napi_function)) {
             napi_create_reference(env, argv[ARRAY_INDEX_FIRST], DATA_LENGTH_ONE, &(answerAsyncContext->callbackRef));
             return HandleAsyncWork(env, answerAsyncContext.release(), "AnswerCall",
@@ -1515,9 +1514,8 @@ napi_value NapiCallManager::HangUpCall(napi_env env, napi_callback_info info)
     if (argc == ZERO_VALUE) {
         TELEPHONY_LOGI("no param input");
     } else if (argc == ONLY_ONE_VALUE) {
-        if (NapiCallManagerUtils::MatchValueType(env, argv[ARRAY_INDEX_FIRST], napi_undefined) ||
-            NapiCallManagerUtils::MatchValueType(env, argv[ARRAY_INDEX_FIRST], napi_null)) {
-            TELEPHONY_LOGI("undefined or null param is detected, treating as no param input.");
+        if (NapiCallManagerUtils::MatchValueType(env, argv[ARRAY_INDEX_FIRST], napi_undefined)) {
+            TELEPHONY_LOGI("undefined param is detected, treating as no param input.");
         } else if (NapiCallManagerUtils::MatchValueType(env, argv[ARRAY_INDEX_FIRST], napi_function)) {
             napi_create_reference(env, argv[ARRAY_INDEX_FIRST], DATA_LENGTH_ONE, &(asyncContext->callbackRef));
             return HandleAsyncWork(
@@ -1755,7 +1753,6 @@ bool NapiCallManager::MatchOneOptionalNumberParameter(
         case ONLY_ONE_VALUE:
             return NapiUtil::MatchParameters(env, parameters, { napi_number }) ||
                    NapiUtil::MatchParameters(env, parameters, { napi_function }) ||
-                   NapiUtil::MatchParameters(env, parameters, { napi_null }) ||
                    NapiUtil::MatchParameters(env, parameters, { napi_undefined });
         case TWO_VALUE_LIMIT:
             return NapiUtil::MatchParameters(env, parameters, { napi_number, napi_number }) ||
@@ -1920,18 +1917,14 @@ bool NapiCallManager::MatchRejectCallParameters(
             return NapiUtil::MatchParameters(env, parameters, { napi_number }) ||
                    NapiUtil::MatchParameters(env, parameters, { napi_object }) ||
                    NapiUtil::MatchParameters(env, parameters, { napi_function }) ||
-                   NapiUtil::MatchParameters(env, parameters, { napi_null }) ||
                    NapiUtil::MatchParameters(env, parameters, { napi_undefined });
         case TWO_VALUE_LIMIT:
             return NapiUtil::MatchParameters(env, parameters, { napi_object, napi_function }) ||
                    NapiUtil::MatchParameters(env, parameters, { napi_number, napi_function }) ||
                    NapiUtil::MatchParameters(env, parameters, { napi_number, napi_object }) ||
-                   NapiUtil::MatchParameters(env, parameters, { napi_number, napi_null }) ||
                    NapiUtil::MatchParameters(env, parameters, { napi_number, napi_undefined }) ||
-                   NapiUtil::MatchParameters(env, parameters, { napi_null, napi_object }) ||
                    NapiUtil::MatchParameters(env, parameters, { napi_undefined, napi_object }) ||
-                   NapiUtil::MatchParameters(env, parameters, { napi_undefined, napi_undefined }) ||
-                   NapiUtil::MatchParameters(env, parameters, { napi_null, napi_null });
+                   NapiUtil::MatchParameters(env, parameters, { napi_undefined, napi_undefined });
         case THREE_VALUE_MAXIMUM_LIMIT:
             return NapiUtil::MatchParameters(env, parameters, { napi_number, napi_object, napi_function });
         default:
@@ -1941,20 +1934,17 @@ bool NapiCallManager::MatchRejectCallParameters(
 
 bool NapiCallManager::MatchRejectCallFirstIllegalParameters(napi_env env, const napi_value parameters[])
 {
-    return NapiUtil::MatchParameters(env, parameters, { napi_null, napi_object }) ||
-           NapiUtil::MatchParameters(env, parameters, { napi_undefined, napi_object });
+    return NapiUtil::MatchParameters(env, parameters, { napi_undefined, napi_object });
 }
 
 bool NapiCallManager::MatchRejectCallSecondIllegalParameters(napi_env env, const napi_value parameters[])
 {
-    return NapiUtil::MatchParameters(env, parameters, { napi_number, napi_null }) ||
-           NapiUtil::MatchParameters(env, parameters, { napi_number, napi_undefined });
+    return NapiUtil::MatchParameters(env, parameters, { napi_number, napi_undefined });
 }
 
 bool NapiCallManager::MatchRejectCallTwoIllegalParameters(napi_env env, const napi_value parameters[])
 {
-    return NapiUtil::MatchParameters(env, parameters, { napi_undefined, napi_undefined }) ||
-           NapiUtil::MatchParameters(env, parameters, { napi_null, napi_null });
+    return NapiUtil::MatchParameters(env, parameters, { napi_undefined, napi_undefined });
 }
 
 bool NapiCallManager::MatchNumberAndObjectParameters(
@@ -2401,7 +2391,11 @@ napi_value NapiCallManager::PostDialProceed(napi_env env, napi_callback_info inf
 napi_value NapiCallManager::GetCallState(napi_env env, napi_callback_info info)
 {
     GET_PARAMS(env, info, TWO_VALUE_LIMIT);
-    NAPI_ASSERT(env, argc < TWO_VALUE_LIMIT, "parameter error!");
+    if (!MatchEmptyParameter(env, argv, argc)) {
+        TELEPHONY_LOGE("NapiCallManager::GetCallState MatchEmptyParameter failed.");
+        NapiUtil::ThrowParameterError(env);
+        return nullptr;
+    }
     auto asyncContext = std::make_unique<AsyncContext>();
     if (asyncContext == nullptr) {
         std::string errorCode = std::to_string(napi_generic_failure);
